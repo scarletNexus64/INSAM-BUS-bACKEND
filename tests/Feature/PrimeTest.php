@@ -3,16 +3,20 @@
 namespace Tests\Feature;
 
 use App\Enums\RoleUtilisateur;
+use App\Enums\MotifEcartEffectif;
+use App\Enums\SensParcours;
 use App\Enums\StatutTournee;
 use App\Models\Affectation;
 use App\Models\Bus;
 use App\Models\Chauffeur;
+use App\Models\CloturePaie;
 use App\Models\Ligne;
 use App\Models\Prime;
 use App\Models\User;
 use App\Services\PointageService;
 use App\Services\PrimeService;
 use Carbon\CarbonImmutable;
+use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -21,13 +25,13 @@ class PrimeTest extends TestCase
 {
     use RefreshDatabase;
 
-    protected string $seeder = \Database\Seeders\DatabaseSeeder::class;
+    protected string $seeder = DatabaseSeeder::class;
 
     protected bool $seed = true;
 
     private function contexte(): array
     {
-        $ligne = Ligne::with('arrets')->first();
+        $ligne = Ligne::with('parcours.etapes.lieu')->first();
         $chauffeur = Chauffeur::first();
 
         $affectation = Affectation::create([
@@ -42,8 +46,8 @@ class PrimeTest extends TestCase
         return [
             $chauffeur,
             $affectation,
-            $ligne->arrets->firstWhere('est_campus', false),
-            $ligne->arrets->firstWhere('est_campus', true),
+            $ligne->parcoursAller()->lieuDepart(),
+            $ligne->parcoursAller()->lieuTerminus(),
         ];
     }
 
@@ -52,9 +56,17 @@ class PrimeTest extends TestCase
     {
         $svc = app(PointageService::class);
 
-        $tournee = $svc->demarrerService($affectation->refresh(), $arret->latitude, $arret->longitude);
+        $tournee = $svc->demarrerService(
+            $affectation->refresh(),
+            $arret->latitude,
+            $arret->longitude,
+            SensParcours::Aller,
+        );
         $svc->arriverAuPoint($tournee, $arret->latitude, $arret->longitude);
         $svc->saisirEffectif($tournee->refresh(), $effectif, $arret->latitude, $arret->longitude);
+        // Aucun QR n'est scanne dans ce scenario centre sur les primes :
+        // l'ecart de comptage est motive pour laisser partir le bus.
+        $svc->justifierEcart($tournee->refresh(), MotifEcartEffectif::EspecesBord);
         $svc->partirVersCampus($tournee->refresh(), $arret->latitude, $arret->longitude);
 
         // Sans ce recul, la cloture instantanee serait vue comme une anomalie de duree.
@@ -82,9 +94,15 @@ class PrimeTest extends TestCase
         [$chauffeur, $affectation, $arret, $campus] = $this->contexte();
         $svc = app(PointageService::class);
 
-        $tournee = $svc->demarrerService($affectation, $arret->latitude, $arret->longitude);
+        $tournee = $svc->demarrerService(
+            $affectation,
+            $arret->latitude,
+            $arret->longitude,
+            SensParcours::Aller,
+        );
         $svc->arriverAuPoint($tournee, $arret->latitude, $arret->longitude);
         $svc->saisirEffectif($tournee->refresh(), 15, $arret->latitude, $arret->longitude);
+        $svc->justifierEcart($tournee->refresh(), MotifEcartEffectif::EspecesBord);
         $svc->partirVersCampus($tournee->refresh(), $arret->latitude, $arret->longitude);
         // Cloture immediate : duree bien inferieure a la reference de la ligne.
         $tournee = $svc->terminerTour($tournee->refresh(), $campus->latitude, $campus->longitude);
@@ -98,9 +116,15 @@ class PrimeTest extends TestCase
         [$chauffeur, $affectation, $arret, $campus] = $this->contexte();
         $svc = app(PointageService::class);
 
-        $tournee = $svc->demarrerService($affectation, $arret->latitude, $arret->longitude);
+        $tournee = $svc->demarrerService(
+            $affectation,
+            $arret->latitude,
+            $arret->longitude,
+            SensParcours::Aller,
+        );
         $svc->arriverAuPoint($tournee, $arret->latitude, $arret->longitude);
         $svc->saisirEffectif($tournee->refresh(), 15, $arret->latitude, $arret->longitude);
+        $svc->justifierEcart($tournee->refresh(), MotifEcartEffectif::EspecesBord);
         $svc->partirVersCampus($tournee->refresh(), $arret->latitude, $arret->longitude);
         $tournee = $svc->terminerTour($tournee->refresh(), $campus->latitude, $campus->longitude);
 
@@ -174,7 +198,7 @@ class PrimeTest extends TestCase
         $this->tourComplet($affectation, $arret, $campus);
         $svc->cloturerPeriode($periode, User::where('role', RoleUtilisateur::Admin)->first());
 
-        $cloture = \App\Models\CloturePaie::where('chauffeur_id', $chauffeur->id)
+        $cloture = CloturePaie::where('chauffeur_id', $chauffeur->id)
             ->where('periode', $periode)
             ->first();
 

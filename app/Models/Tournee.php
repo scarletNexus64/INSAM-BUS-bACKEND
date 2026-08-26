@@ -13,9 +13,11 @@ class Tournee extends Model
     use HasFactory;
 
     protected $fillable = [
+        'parcours_id', 'lieu_id',
         'affectation_id', 'arret_id', 'numero_tour', 'statut',
         'demarre_le', 'arrive_point_le', 'depart_le', 'termine_le',
         'effectif_embarque', 'duree_reelle_minutes', 'anomalie_duree', 'note_anomalie',
+        'embarquements_valides', 'passagers_sans_ticket', 'motif_ecart', 'commentaire_ecart',
     ];
 
     protected function casts(): array
@@ -28,6 +30,8 @@ class Tournee extends Model
             'termine_le' => 'datetime',
             'numero_tour' => 'integer',
             'effectif_embarque' => 'integer',
+            'embarquements_valides' => 'integer',
+            'passagers_sans_ticket' => 'integer',
             'duree_reelle_minutes' => 'integer',
             'anomalie_duree' => 'boolean',
         ];
@@ -36,6 +40,17 @@ class Tournee extends Model
     public function affectation(): BelongsTo
     {
         return $this->belongsTo(Affectation::class);
+    }
+
+    public function parcours(): BelongsTo
+    {
+        return $this->belongsTo(Parcours::class);
+    }
+
+    /** Lieu desservi par ce tour. */
+    public function lieu(): BelongsTo
+    {
+        return $this->belongsTo(Lieu::class);
     }
 
     public function arret(): BelongsTo

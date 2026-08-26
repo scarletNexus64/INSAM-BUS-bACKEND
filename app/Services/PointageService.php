@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Enums\EtapePointage;
+use App\Enums\MotifEcartEffectif;
+use App\Enums\SensParcours;
 use App\Enums\StatutAffectation;
 use App\Enums\StatutBus;
 use App\Enums\StatutTournee;
@@ -10,6 +12,7 @@ use App\Events\PositionBusMiseAJour;
 use App\Events\TourneeMiseAJour;
 use App\Exceptions\PointageInvalideException;
 use App\Models\Affectation;
+use App\Models\Parcours;
 use App\Models\Pointage;
 use App\Models\Tournee;
 use Illuminate\Support\Facades\DB;
@@ -23,14 +26,19 @@ class PointageService
     public function __construct(
         private readonly GeoService $geo,
         private readonly PrimeService $primes,
+        private readonly BilletterieService $billetterie,
     ) {}
 
     /**
      * Etape 1 - Demarrage service : ouvre le tour suivant de l'affectation du jour
      * et met le bus en circulation.
      */
-    public function demarrerService(Affectation $affectation, float $latitude, float $longitude): Tournee
-    {
+    public function demarrerService(
+        Affectation $affectation,
+        float $latitude,
+        float $longitude,
+        ?SensParcours $sens = null,
+    ): Tournee {
         if ($affectation->statut === StatutAffectation::Annulee) {
             throw new PointageInvalideException(
                 'Cette affectation a été annulée.',
@@ -60,19 +68,34 @@ class PointageService
             );
         }
 
-        // Le tour dessert le premier arret de ramassage de la ligne.
-        $arret = $affectation->ligne->arrets()->where('est_campus', false)->where('actif', true)->first();
+        // Le sens depend du moment : le matin on ramasse vers le campus,
+        // le soir on repart du campus vers les points de descente.
+        $parcours = $sens
+            ? $affectation->ligne->parcours()->where('sens', $sens)->where('actif', true)->first()
+            : $this->parcoursDuMoment($affectation);
 
-        if (! $arret) {
+        if (! $parcours) {
             throw new PointageInvalideException(
-                'Aucun point de ramassage actif n’est défini sur cette ligne.',
-                'arret_introuvable',
+                'Aucun parcours actif n’est défini sur cette ligne.',
+                'parcours_introuvable',
             );
         }
 
-        return DB::transaction(function () use ($affectation, $arret, $latitude, $longitude, $toursEffectues) {
+        // Le tour dessert le premier lieu du parcours.
+        $lieu = $parcours->lieuDepart();
+
+        if (! $lieu) {
+            throw new PointageInvalideException(
+                'Ce parcours ne comporte aucun lieu desservi.',
+                'lieu_introuvable',
+                ['parcours_id' => $parcours->id],
+            );
+        }
+
+        return DB::transaction(function () use ($affectation, $parcours, $lieu, $latitude, $longitude, $toursEffectues) {
             $tournee = $affectation->tournees()->create([
-                'arret_id' => $arret->id,
+                'parcours_id' => $parcours->id,
+                'lieu_id' => $lieu->id,
                 'numero_tour' => $toursEffectues + 1,
                 'statut' => StatutTournee::EnAttente,
                 'demarre_le' => now(),
@@ -85,7 +108,7 @@ class PointageService
 
             $this->enregistrerPosition($tournee, $latitude, $longitude);
 
-            TourneeMiseAJour::dispatch($tournee->fresh(['affectation.bus', 'arret']));
+            TourneeMiseAJour::dispatch($tournee->fresh(['affectation.bus', 'lieu', 'parcours']));
 
             return $tournee;
         });
@@ -109,7 +132,7 @@ class PointageService
             $this->enregistrerPointage($tournee, EtapePointage::ArrivePoint, $latitude, $longitude, $dansZone);
             $this->enregistrerPosition($tournee, $latitude, $longitude);
 
-            TourneeMiseAJour::dispatch($tournee->fresh(['affectation.bus', 'arret']));
+            TourneeMiseAJour::dispatch($tournee->fresh(['affectation.bus', 'lieu', 'parcours']));
 
             return $tournee->refresh();
         });
@@ -136,15 +159,54 @@ class PointageService
         return DB::transaction(function () use ($tournee, $effectif, $latitude, $longitude) {
             $tournee->update(['effectif_embarque' => $effectif]);
 
+            // Confronte le comptage aux tickets scannes : la difference est le
+            // nombre de passagers montes sans titre de transport.
+            $this->billetterie->recalculerEcart($tournee->refresh());
+
             $pointage = $this->enregistrerPointage(
                 $tournee, EtapePointage::Effectif, $latitude, $longitude, dansZone: true,
             );
             $pointage->update(['effectif' => $effectif]);
 
-            TourneeMiseAJour::dispatch($tournee->fresh(['affectation.bus', 'arret']));
+            TourneeMiseAJour::dispatch($tournee->fresh(['affectation.bus', 'lieu', 'parcours']));
 
             return $tournee->refresh();
         });
+    }
+
+    /**
+     * Justifie l'ecart entre l'effectif compte et les tickets scannes.
+     * Sans cette justification, le depart reste bloque.
+     */
+    public function justifierEcart(
+        Tournee $tournee,
+        MotifEcartEffectif $motif,
+        ?string $commentaire = null,
+    ): Tournee {
+        $ecart = $this->billetterie->recalculerEcart($tournee->refresh());
+
+        if ($ecart === 0) {
+            throw new PointageInvalideException(
+                'Aucun écart à justifier sur ce tour.',
+                'aucun_ecart',
+            );
+        }
+
+        if ($motif->exigeCommentaire() && blank($commentaire)) {
+            throw new PointageInvalideException(
+                'Précisez le motif de l’écart.',
+                'commentaire_requis',
+            );
+        }
+
+        $tournee->update([
+            'motif_ecart' => $motif->value,
+            'commentaire_ecart' => $commentaire,
+        ]);
+
+        TourneeMiseAJour::dispatch($tournee->fresh(['affectation.bus', 'lieu', 'parcours']));
+
+        return $tournee->refresh();
     }
 
     /** Etape 4 - Depart vers le campus : le bus passe en transit. */
@@ -159,6 +221,27 @@ class PointageService
             );
         }
 
+        // L'ecart est recalcule au dernier moment : un scan a pu intervenir
+        // apres la saisie de l'effectif.
+        $ecart = $this->billetterie->recalculerEcart($tournee->refresh());
+
+        if ($ecart > 0 && blank($tournee->motif_ecart)) {
+            throw new PointageInvalideException(
+                "{$ecart} passager".($ecart > 1 ? 's sont montés' : ' est monté')
+                    .' sans ticket validé. Justifiez cet écart avant de partir.',
+                'ecart_non_justifie',
+                [
+                    'effectif_embarque' => $tournee->effectif_embarque,
+                    'embarquements_valides' => $tournee->embarquements_valides,
+                    'passagers_sans_ticket' => $ecart,
+                    'motifs' => array_map(
+                        fn (MotifEcartEffectif $m) => ['valeur' => $m->value, 'libelle' => $m->libelle()],
+                        MotifEcartEffectif::cases(),
+                    ),
+                ],
+            );
+        }
+
         $dansZone = $this->assurerZone($tournee, EtapePointage::Depart, $latitude, $longitude);
 
         return DB::transaction(function () use ($tournee, $latitude, $longitude, $dansZone) {
@@ -170,7 +253,7 @@ class PointageService
             $this->enregistrerPointage($tournee, EtapePointage::Depart, $latitude, $longitude, $dansZone);
             $this->enregistrerPosition($tournee, $latitude, $longitude);
 
-            TourneeMiseAJour::dispatch($tournee->fresh(['affectation.bus', 'arret']));
+            TourneeMiseAJour::dispatch($tournee->fresh(['affectation.bus', 'lieu', 'parcours']));
 
             return $tournee->refresh();
         });
@@ -184,19 +267,24 @@ class PointageService
     {
         $this->assurerSequence($tournee, EtapePointage::Termine);
 
-        // Le controle de zone porte ici sur l'arret campus de la ligne, pas sur le point de ramassage.
-        $campus = $tournee->affectation->ligne->arrets()->where('est_campus', true)->first();
+        // Le controle porte ici sur le terminus du parcours : le campus le
+        // matin, le dernier point de descente le soir.
+        $terminus = $tournee->parcours?->lieuTerminus();
         $dansZone = true;
 
-        if ($campus) {
-            $distance = $this->geo->distanceArret($campus, $latitude, $longitude);
-            $dansZone = $distance <= $campus->rayon_validation_metres;
+        if ($terminus) {
+            $distance = $this->geo->distanceLieu($terminus, $latitude, $longitude);
+            $dansZone = $distance <= $terminus->rayon_validation_metres;
 
             if (! $dansZone) {
                 throw new PointageInvalideException(
-                    'Vous devez être arrivé au campus pour clôturer le tour.',
+                    "Vous devez être arrivé à « {$terminus->nom} » pour clôturer le tour.",
                     'hors_zone',
-                    ['distance_metres' => round($distance), 'rayon_metres' => $campus->rayon_validation_metres],
+                    [
+                        'distance_metres' => round($distance),
+                        'rayon_metres' => $terminus->rayon_validation_metres,
+                        'lieu' => $terminus->nom,
+                    ],
                 );
             }
         }
@@ -207,7 +295,8 @@ class PointageService
                 : null;
 
             // Coherence temporelle : un tour cloture trop vite est signale comme anomalie.
-            $dureeReference = $tournee->affectation->ligne->duree_trajet_minutes;
+            $dureeReference = $tournee->parcours?->duree_reference_minutes
+                ?? $tournee->affectation->ligne->duree_trajet_minutes;
             $anomalie = $dureeReelle !== null && $dureeReelle < $dureeReference * 0.5;
 
             $tournee->update([
@@ -236,7 +325,7 @@ class PointageService
                 $this->primes->crediterPrimeTour($tournee->refresh());
             }
 
-            TourneeMiseAJour::dispatch($tournee->fresh(['affectation.bus', 'arret']));
+            TourneeMiseAJour::dispatch($tournee->fresh(['affectation.bus', 'lieu', 'parcours']));
 
             return $tournee->refresh();
         });
@@ -282,6 +371,29 @@ class PointageService
         }
     }
 
+    /**
+     * Sens le plus plausible a l'heure ou le chauffeur demarre.
+     *
+     * Le matin, le bus ramasse vers le campus ; l'apres-midi, il repart du
+     * campus. Le chauffeur peut toujours imposer un sens explicite depuis
+     * l'application si la journee s'organise autrement.
+     */
+    private function parcoursDuMoment(Affectation $affectation): ?Parcours
+    {
+        $sens = now()->hour < 14 ? SensParcours::Aller : SensParcours::Retour;
+
+        $parcours = $affectation->ligne->parcours()
+            ->where('sens', $sens)
+            ->where('actif', true)
+            ->first();
+
+        // Une ligne peut n'avoir qu'un seul sens defini : on le prend
+        // plutot que de refuser le demarrage.
+        return $parcours ?? $affectation->ligne->parcours()
+            ->where('actif', true)
+            ->first();
+    }
+
     /** Applique le controle de zone geographique quand l'etape l'exige (regle 3.4). */
     private function assurerZone(Tournee $tournee, EtapePointage $etape, float $latitude, float $longitude): bool
     {
@@ -289,18 +401,23 @@ class PointageService
             return true;
         }
 
-        $arret = $tournee->arret;
-        $distance = $this->geo->distanceArret($arret, $latitude, $longitude);
+        $lieu = $tournee->lieu;
 
-        if ($distance > $arret->rayon_validation_metres) {
+        if (! $lieu) {
+            return true;
+        }
+
+        $distance = $this->geo->distanceLieu($lieu, $latitude, $longitude);
+
+        if ($distance > $lieu->rayon_validation_metres) {
             throw new PointageInvalideException(
-                "Vous êtes à {$this->formater($distance)} de l’arrêt « {$arret->nom} ». "
-                    ."Rapprochez-vous pour valider cette étape.",
+                "Vous êtes à {$this->formater($distance)} de « {$lieu->nom} ». "
+                    .'Rapprochez-vous pour valider cette étape.',
                 'hors_zone',
                 [
                     'distance_metres' => round($distance),
-                    'rayon_metres' => $arret->rayon_validation_metres,
-                    'arret' => $arret->nom,
+                    'rayon_metres' => $lieu->rayon_validation_metres,
+                    'lieu' => $lieu->nom,
                 ],
             );
         }

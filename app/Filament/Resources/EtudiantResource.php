@@ -2,11 +2,12 @@
 
 namespace App\Filament\Resources;
 
+use App\Enums\TypeLieu;
 use App\Filament\Resources\EtudiantResource\Pages;
 use App\Models\Etudiant;
+use App\Models\Lieu;
 use Filament\Forms;
 use Filament\Forms\Form;
-use Filament\Forms\Get;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
@@ -50,30 +51,38 @@ class EtudiantResource extends Resource
                 ]),
 
             Forms\Components\Section::make('Rattachement au réseau')
+                ->description(
+                    'L’étudiant déclare son point de ramassage, stable d’un '
+                    .'jour à l’autre. Son campus, lui, change selon l’emploi '
+                    .'du temps et n’est donc pas enregistré ici.',
+                )
                 ->columns(2)
                 ->schema([
                     Forms\Components\TextInput::make('matricule_insam')
                         ->label('Matricule INSAM')
-                        ->required()
                         ->maxLength(50)
-                        ->unique(ignoreRecord: true),
-                    Forms\Components\Select::make('ligne_id')
-                        ->label('Ligne habituelle')
-                        ->relationship('ligne', 'nom')
-                        ->searchable()
-                        ->preload()
-                        ->live()
-                        // Changer de ligne invalide l'arret precedemment choisi.
-                        ->afterStateUpdated(fn (Forms\Set $set) => $set('arret_id', null)),
-                    Forms\Components\Select::make('arret_id')
+                        ->unique(ignoreRecord: true)
+                        ->helperText(
+                            'Peut rester vide : l’étudiant le complète depuis '
+                            .'son profil (US-10).',
+                        ),
+
+                    Forms\Components\Select::make('lieu_ramassage_id')
                         ->label('Point de ramassage')
-                        ->options(fn (Get $get) => $get('ligne_id')
-                            ? \App\Models\Arret::where('ligne_id', $get('ligne_id'))
-                                ->where('est_campus', false)
-                                ->pluck('nom', 'id')
-                            : [])
+                        ->options(
+                            fn () => Lieu::where('actif', true)
+                                ->where('type', TypeLieu::Ramassage)
+                                ->orderBy('nom')
+                                ->get()
+                                ->mapWithKeys(fn (Lieu $lieu) => [
+                                    $lieu->id => $lieu->adresse
+                                        ? "{$lieu->nom} — {$lieu->adresse}"
+                                        : $lieu->nom,
+                                ])
+                                ->all(),
+                        )
                         ->searchable()
-                        ->helperText('Sélectionnez d’abord une ligne.'),
+                        ->preload(),
                 ]),
         ]);
     }
@@ -85,8 +94,10 @@ class EtudiantResource extends Resource
                 Tables\Columns\TextColumn::make('matricule_insam')
                     ->label('Matricule')
                     ->badge()
+                    ->color('gray')
                     ->searchable()
-                    ->sortable(),
+                    ->sortable()
+                    ->placeholder('À compléter'),
                 Tables\Columns\TextColumn::make('user.nom_complet')
                     ->label('Étudiant')
                     ->searchable(['nom', 'prenom'])
@@ -95,15 +106,13 @@ class EtudiantResource extends Resource
                     ->label('Téléphone')
                     ->searchable()
                     ->toggleable(),
-                Tables\Columns\TextColumn::make('ligne.nom')
-                    ->label('Ligne')
+                Tables\Columns\TextColumn::make('lieuRamassage.nom')
+                    ->label('Point de ramassage')
                     ->badge()
                     ->color('info')
                     ->sortable()
-                    ->placeholder('—'),
-                Tables\Columns\TextColumn::make('arret.nom')
-                    ->label('Point de ramassage')
-                    ->placeholder('—'),
+                    ->searchable()
+                    ->placeholder('Non renseigné'),
                 Tables\Columns\TextColumn::make('abonnement')
                     ->label('Abonnement')
                     ->state(fn (Etudiant $record) => $record->abonnementActif()?->tarif?->libelle ?? 'Aucun')
@@ -114,10 +123,18 @@ class EtudiantResource extends Resource
                     ->boolean(),
             ])
             ->filters([
-                Tables\Filters\SelectFilter::make('ligne_id')
-                    ->label('Ligne')
-                    ->relationship('ligne', 'nom')
+                Tables\Filters\SelectFilter::make('lieu_ramassage_id')
+                    ->label('Point de ramassage')
+                    ->relationship('lieuRamassage', 'nom')
+                    ->searchable()
                     ->preload(),
+
+                Tables\Filters\Filter::make('profil_incomplet')
+                    ->label('Profil à compléter')
+                    ->query(fn (Builder $q) => $q->where(
+                        fn ($sq) => $sq->whereNull('lieu_ramassage_id')
+                            ->orWhereNull('matricule_insam'),
+                    )),
                 Tables\Filters\Filter::make('sans_abonnement')
                     ->label('Sans abonnement actif')
                     ->query(fn (Builder $q) => $q->whereDoesntHave(
@@ -134,7 +151,11 @@ class EtudiantResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->with(['user', 'ligne', 'arret']);
+        // Le compte est supprime en douceur : sans cette jointure, une
+        // fiche orpheline ferait echouer le rendu de la liste.
+        return parent::getEloquentQuery()
+            ->whereHas('user')
+            ->with(['user', 'lieuRamassage']);
     }
 
     public static function getPages(): array

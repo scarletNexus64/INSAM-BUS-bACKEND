@@ -10,7 +10,10 @@ class Trajet extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['etudiant_id', 'tournee_id', 'abonnement_id', 'embarque_le'];
+    protected $fillable = [
+        'etudiant_id', 'tournee_id', 'abonnement_id', 'embarque_le',
+        'mode_validation', 'valide_par',
+    ];
 
     protected function casts(): array
     {

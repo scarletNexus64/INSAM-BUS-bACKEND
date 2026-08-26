@@ -2,12 +2,15 @@
 
 use App\Http\Controllers\Api\AbonnementController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\EmbarquementController;
 use App\Http\Controllers\Api\KpayWebhookController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\PointageController;
 use App\Http\Controllers\Api\PrimeController;
+use App\Http\Controllers\Api\ReseauController;
 use App\Http\Controllers\Api\SecoursController;
 use App\Http\Controllers\Api\SuiviController;
+use App\Http\Controllers\Api\WalletController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -20,14 +23,43 @@ use Illuminate\Support\Facades\Route;
 
 // --- Acces public ---------------------------------------------------------
 
-Route::post('inscription', [AuthController::class, 'inscription']);
-Route::post('connexion', [AuthController::class, 'connexion']);
+// Connexion etudiante sans mot de passe : un code a 6 chiffres est envoye
+// par email, puis echange contre un token (3.1).
+Route::post('otp/demander', [AuthController::class, 'demanderCode'])
+    ->middleware('throttle:6,1');
+Route::post('otp/verifier', [AuthController::class, 'verifierCode'])
+    ->middleware('throttle:10,1');
 
-// Catalogue des lignes, necessaire au choix du point de ramassage a l'inscription.
+// Connexion par mot de passe : chauffeurs et back-office.
+Route::post('connexion', [AuthController::class, 'connexion'])
+    ->middleware('throttle:10,1');
+
+// Catalogue du reseau. Les points de ramassage alimentent le choix fait a
+// l'inscription ; le campus n'est pas demande, il change d'un jour a l'autre.
+Route::get('points-ramassage', [ReseauController::class, 'pointsRamassage']);
+Route::get('lieux', [ReseauController::class, 'lieux']);
+Route::get('parcours', [ReseauController::class, 'parcours']);
 Route::get('lignes', [SuiviController::class, 'lignes']);
+
+// Parametres de connexion temps reel (cle publique uniquement).
+Route::get('temps-reel', [SuiviController::class, 'configTempsReel']);
 Route::get('tarifs', [AbonnementController::class, 'tarifs']);
 
 // Notifications KPay : authentifiees par signature HMAC, pas par token Sanctum.
+//
+// KPay adresse jusqu'a quatre URLs, une par famille d'evenements plus une
+// generique en repli. Les chemins ci-dessous sont ceux declares dans le
+// tableau de bord KPay ; la famille attendue est passee au controleur, qui
+// refuse un evenement adresse a la mauvaise URL.
+Route::post('webhook/kpay', KpayWebhookController::class);
+Route::post('webhook/deposit', [KpayWebhookController::class, '__invoke'])
+    ->defaults('famille', 'payment');
+Route::post('webhook/payout', [KpayWebhookController::class, '__invoke'])
+    ->defaults('famille', 'payout');
+Route::post('webhook/refunds', [KpayWebhookController::class, '__invoke'])
+    ->defaults('famille', 'refund');
+
+// Ancien chemin, conserve le temps que la configuration KPay soit reprise.
 Route::post('webhooks/kpay', KpayWebhookController::class);
 
 Route::middleware('auth:sanctum')->group(function () {
@@ -35,24 +67,42 @@ Route::middleware('auth:sanctum')->group(function () {
     // --- Commun ----------------------------------------------------------
 
     Route::get('profil', [AuthController::class, 'profil']);
+    Route::put('profil', [AuthController::class, 'completerProfil']);
     Route::post('deconnexion', [AuthController::class, 'deconnexion']);
+
+    // Jeton FCM de l'appareil : pose a la connexion, retire a la
+    // deconnexion, remis a jour a chaque rotation par Firebase.
+    Route::post('appareils', [NotificationController::class, 'enregistrerAppareil']);
+    Route::delete('appareils', [NotificationController::class, 'oublierAppareil']);
 
     Route::prefix('notifications')->group(function () {
         Route::get('/', [NotificationController::class, 'index']);
         Route::get('non-lues', [NotificationController::class, 'nonLues']);
         Route::post('tout-lire', [NotificationController::class, 'toutMarquerLu']);
+        // Declaree avant la route parametree, sinon « tout » serait pris
+        // pour un identifiant de notification.
+        Route::delete('tout', [NotificationController::class, 'toutSupprimer']);
         Route::post('{notification}/lire', [NotificationController::class, 'marquerLue']);
+        Route::delete('{notification}', [NotificationController::class, 'supprimer']);
     });
 
     // --- Espace etudiant (3.1) -------------------------------------------
 
     Route::middleware('role:etudiant')->prefix('etudiant')->group(function () {
         Route::get('mon-bus', [SuiviController::class, 'monBus']);
+
+        // Changement d'arret : l'etudiant qui demenage n'a pas a refaire
+        // toute la completion de profil pour corriger son point de montee.
+        Route::put('point-ramassage', [AuthController::class, 'changerPointRamassage']);
         Route::get('mes-trajets', [SuiviController::class, 'mesTrajets']);
 
         Route::get('abonnements', [AbonnementController::class, 'index']);
         Route::post('abonnements', [AbonnementController::class, 'store']);
         Route::get('abonnements/actif', [AbonnementController::class, 'actif']);
+
+        // QR presente au chauffeur a la montee : rotatif, donc regenere a
+        // chaque affichage de l'ecran du pass.
+        Route::get('pass/qr', [AbonnementController::class, 'jetonQr']);
         Route::post('abonnements/{abonnement}/paiement', [AbonnementController::class, 'confirmerPaiement']);
 
         // Paiement Mobile Money via KPay : push USSD sur le telephone de l'etudiant.
@@ -71,6 +121,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('tournees/{tournee}/arrivee-point', [PointageController::class, 'arriverAuPoint']);
         Route::post('tournees/{tournee}/effectif', [PointageController::class, 'saisirEffectif']);
         Route::post('tournees/{tournee}/depart', [PointageController::class, 'partir']);
+
+        // Billettique : le scan du QR consomme un trajet du pass etudiant et
+        // alimente l'ecart confronte a l'effectif declare.
+        Route::post('tournees/{tournee}/scanner', [EmbarquementController::class, 'scanner']);
+        Route::get('tournees/{tournee}/comptage', [EmbarquementController::class, 'comptageDuTour']);
+        Route::post('tournees/{tournee}/justifier-ecart', [EmbarquementController::class, 'justifierEcart']);
+        Route::get('motifs-ecart', [EmbarquementController::class, 'motifs']);
         Route::post('tournees/{tournee}/terminer', [PointageController::class, 'terminer']);
         Route::post('tournees/{tournee}/position', [PointageController::class, 'remonterPosition']);
 
@@ -84,5 +141,12 @@ Route::middleware('auth:sanctum')->group(function () {
         // Cagnotte et historique des primes.
         Route::get('cagnotte', [PrimeController::class, 'cagnotte']);
         Route::get('primes', [PrimeController::class, 'historique']);
+
+        // Wallet : la recette des trajets scannes tombe ici au fil de l'eau,
+        // et le chauffeur declenche son retrait quand il le souhaite.
+        Route::get('wallet', [WalletController::class, 'index']);
+        Route::get('wallet/retraits', [WalletController::class, 'retraits']);
+        Route::post('wallet/retirer', [WalletController::class, 'retirer'])
+            ->middleware('throttle:6,1');
     });
 });

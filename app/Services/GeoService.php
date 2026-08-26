@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Arret;
+use App\Models\Lieu;
 
 /**
  * Calculs de proximite geographique.
@@ -41,5 +42,17 @@ class GeoService
     public function dansZone(Arret $arret, float $latitude, float $longitude): bool
     {
         return $this->distanceArret($arret, $latitude, $longitude) <= $arret->rayon_validation_metres;
+    }
+
+    /** Distance entre une position et un lieu du reseau. */
+    public function distanceLieu(Lieu $lieu, float $latitude, float $longitude): float
+    {
+        return $this->distance($lieu->latitude, $lieu->longitude, $latitude, $longitude);
+    }
+
+    /** Le chauffeur se trouve-t-il dans la zone de validation du lieu ? */
+    public function dansZoneLieu(Lieu $lieu, float $latitude, float $longitude): bool
+    {
+        return $this->distanceLieu($lieu, $latitude, $longitude) <= $lieu->rayon_validation_metres;
     }
 }

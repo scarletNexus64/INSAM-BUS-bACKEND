@@ -7,7 +7,10 @@ use App\Exceptions\KpayException;
 use App\Models\Abonnement;
 use App\Models\Chauffeur;
 use App\Models\CloturePaie;
+use App\Models\RetraitChauffeur;
 use App\Models\TransactionKpay;
+use App\Services\AbonnementService;
+use App\Services\WalletService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -29,7 +32,11 @@ class KpayService
      */
     public function encaisserAbonnement(Abonnement $abonnement, ?string $telephone = null, ?string $provider = null): TransactionKpay
     {
-        if ($abonnement->statut !== StatutAbonnement::EnAttente) {
+        // Un pass actif peut porter une recharge : ce sont ses trajets neufs
+        // qui attendent d'etre regles, pas le pass lui-meme.
+        $montant = $abonnement->montantARegler();
+
+        if ($montant <= 0) {
             throw new KpayException('Cet abonnement n’est pas en attente de paiement.');
         }
 
@@ -38,7 +45,7 @@ class KpayService
 
         $transaction = $this->creerTransaction(
             type: 'deposit',
-            montant: $abonnement->montant_paye_fcfa,
+            montant: $montant,
             telephone: $telephone,
             provider: $provider ?? $this->config->providerDefaut(),
             payable: $abonnement,
@@ -144,6 +151,58 @@ class KpayService
         return $this->appliquerReponse($transaction, $reponse);
     }
 
+    /**
+     * Verse au chauffeur le montant qu'il retire de son wallet.
+     *
+     * Le solde a deja ete immobilise cote wallet : cet appel ne fait que
+     * demander le transfert a l'operateur. L'issue arrive par webhook.
+     */
+    public function verserRetrait(RetraitChauffeur $retrait, ?string $provider = null): TransactionKpay
+    {
+        $chauffeur = $retrait->chauffeur()->with('user')->first();
+        $telephone = $this->normaliserTelephone($retrait->telephone);
+
+        $transaction = $this->creerTransaction(
+            type: 'payout',
+            montant: $retrait->montant_fcfa,
+            telephone: $telephone,
+            provider: $retrait->provider ?? $provider ?? $this->config->providerDefaut(),
+            payable: $retrait,
+            description: 'Retrait wallet INSAM BUS',
+            metadonnees: [
+                'retrait_id' => $retrait->id,
+                'chauffeur_id' => $chauffeur->id,
+                'matricule' => $chauffeur->matricule,
+            ],
+        );
+
+        $retrait->update([
+            'statut' => 'en_cours',
+            'transaction_kpay_id' => $transaction->id,
+        ]);
+
+        try {
+            $reponse = $this->client->initierRetrait([
+                'amount' => $transaction->montant,
+                'provider' => $transaction->provider,
+                'phoneNumber' => $transaction->telephone,
+                'externalId' => $transaction->external_id,
+                'description' => $transaction->description,
+                'metadata' => $transaction->metadonnees,
+            ]);
+        } catch (KpayException $e) {
+            $transaction->update([
+                'statut' => 'FAILED',
+                'motif_echec' => $e->getMessage(),
+                'echouee_le' => now(),
+            ]);
+
+            throw $e;
+        }
+
+        return $this->appliquerReponse($transaction, $reponse);
+    }
+
     /** Interroge KPay pour rafraichir une transaction non terminale (complement du webhook). */
     public function rafraichir(TransactionKpay $transaction): TransactionKpay
     {
@@ -181,6 +240,44 @@ class KpayService
                 $this->appliquerReussite($transaction->refresh());
             }
 
+            // Un versement qui n'aboutit pas doit rendre au chauffeur ce qui
+            // avait quitte son solde : sans cela, l'argent resterait immobilise.
+            if (in_array($statut, ['FAILED', 'CANCELLED'], true) && ! in_array($ancien, ['FAILED', 'CANCELLED'], true)) {
+                $this->appliquerEchec($transaction->refresh(), $charge);
+            }
+
+            return $transaction->refresh();
+        });
+    }
+
+    /**
+     * Remboursement abouti : la contrepartie cesse d'ouvrir des droits.
+     *
+     * Un abonnement rembourse redevient inutilisable, sans quoi l'etudiant
+     * garderait un pass valide pour un trajet qui lui a ete restitue.
+     */
+    public function appliquerRemboursement(TransactionKpay $transaction, array $charge = []): TransactionKpay
+    {
+        return DB::transaction(function () use ($transaction, $charge) {
+            // Un webhook peut arriver deux fois : ne rien rejouer.
+            if ($transaction->statut === 'REFUNDED') {
+                return $transaction;
+            }
+
+            $transaction->update([
+                'statut' => 'REFUNDED',
+                'motif_echec' => $charge['reason'] ?? $transaction->motif_echec,
+            ]);
+
+            $cible = $transaction->payable;
+
+            if ($cible instanceof Abonnement) {
+                $cible->update([
+                    'statut' => StatutAbonnement::Annule,
+                    'trajets_restants' => 0,
+                ]);
+            }
+
             return $transaction->refresh();
         });
     }
@@ -192,17 +289,35 @@ class KpayService
 
         if ($cible instanceof Abonnement) {
             // L'abonnement devient utilisable des l'encaissement confirme.
-            $cible->update([
-                'statut' => StatutAbonnement::Actif,
-                'reference_paiement' => $transaction->reference,
-                'paye_le' => now(),
-            ]);
+            // La regle vit dans AbonnementService, qui sait aussi crediter
+            // les trajets d'une recharge : la dupliquer ici les perdrait.
+            app(AbonnementService::class)->confirmerPaiement($cible, $transaction->reference);
 
             return;
         }
 
         if ($cible instanceof CloturePaie) {
             $cible->update(['statut' => 'payee']);
+
+            return;
+        }
+
+        if ($cible instanceof RetraitChauffeur) {
+            // Les fonds sont partis : la somme immobilisee quitte le wallet.
+            app(WalletService::class)->confirmerRetrait($cible);
+        }
+    }
+
+    /** Consequence metier d'un versement qui n'a pas abouti. */
+    private function appliquerEchec(TransactionKpay $transaction, array $charge = []): void
+    {
+        $cible = $transaction->payable;
+
+        if ($cible instanceof RetraitChauffeur) {
+            app(WalletService::class)->echouerRetrait(
+                $cible,
+                $charge['failureReason'] ?? $transaction->motif_echec,
+            );
         }
     }
 

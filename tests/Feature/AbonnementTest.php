@@ -3,13 +3,14 @@
 namespace Tests\Feature;
 
 use App\Enums\StatutAbonnement;
+use App\Models\Abonnement;
 use App\Models\Etudiant;
 use App\Models\Tarif;
+use App\Models\TransactionKpay;
 use App\Services\AbonnementService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
-use RuntimeException;
 use Tests\TestCase;
 
 /** Abonnements et tarification incitative (3.1). */
@@ -50,16 +51,105 @@ class AbonnementTest extends TestCase
         $this->assertSame(10, $abonnement->trajets_restants);
     }
 
-    public function test_deux_abonnements_ne_peuvent_se_chevaucher(): void
+    public function test_une_souscription_inachevee_est_remplacee_par_la_suivante(): void
     {
         $etudiant = Etudiant::first();
         $tarif = Tarif::where('code', 'pass_semaine')->first();
         $svc = app(AbonnementService::class);
 
-        $svc->souscrire($etudiant, $tarif, CarbonImmutable::parse('2026-09-02'));
+        // Un achat interrompu ne doit pas bloquer l'etudiant a vie.
+        $abandonne = $svc->souscrire($etudiant, $tarif, CarbonImmutable::parse('2026-09-02'));
+        $repris = $svc->souscrire($etudiant, $tarif, CarbonImmutable::parse('2026-09-03'));
 
-        $this->expectException(RuntimeException::class);
-        $svc->souscrire($etudiant, $tarif, CarbonImmutable::parse('2026-09-03'));
+        $this->assertSame(StatutAbonnement::Annule, $abandonne->refresh()->statut);
+        $this->assertSame(StatutAbonnement::EnAttente, $repris->statut);
+    }
+
+    public function test_deux_pass_de_meme_nature_se_rechargent(): void
+    {
+        $etudiant = Etudiant::first();
+        $tarif = Tarif::where('code', 'ticket_unitaire')->first();
+        $svc = app(AbonnementService::class);
+
+        // Un etudiant qui fait plus d'allers-retours que prevu rachete le
+        // meme ticket : les trajets s'ajoutent au titre existant.
+        $pass = $svc->confirmerPaiement($svc->souscrire($etudiant, $tarif));
+        $recharge = $svc->souscrire($etudiant, $tarif);
+
+        // Un seul pass, recharge, plutot qu'un doublon a choisir a la montee.
+        $this->assertSame($pass->id, $recharge->id);
+        $this->assertSame(1, $etudiant->abonnements()->count());
+
+        // Le pass reste utilisable pour ce qui est deja paye.
+        $this->assertSame(StatutAbonnement::Actif, $recharge->statut);
+        $this->assertTrue($recharge->estUtilisable());
+
+        // Les trajets neufs attendent leur reglement.
+        $this->assertSame(1, $recharge->trajets_restants);
+        $this->assertSame(1, $recharge->trajets_en_attente);
+        $this->assertSame(500, $recharge->montantARegler());
+
+        // Une fois regles, ils rejoignent le compteur utilisable.
+        $paye = $svc->confirmerPaiement($recharge);
+
+        $this->assertSame(2, $paye->trajets_restants);
+        $this->assertSame(0, $paye->trajets_en_attente);
+        $this->assertSame(0, $paye->montantARegler());
+    }
+
+    public function test_deux_natures_differentes_coexistent_sans_se_cumuler(): void
+    {
+        $etudiant = Etudiant::first();
+        $svc = app(AbonnementService::class);
+
+        // Un forfait semaine et un ticket d'appoint ne se confondent pas :
+        // chacun garde sa duree et son compteur.
+        $semaine = $svc->confirmerPaiement($svc->souscrire(
+            $etudiant,
+            Tarif::where('code', 'pass_semaine')->first(),
+        ));
+        $unitaire = $svc->souscrire($etudiant, Tarif::where('code', 'ticket_unitaire')->first());
+
+        $this->assertNotSame($semaine->id, $unitaire->id);
+        $this->assertSame(2, $etudiant->abonnements()->count());
+        $this->assertSame(0, $semaine->refresh()->trajets_en_attente);
+    }
+
+    public function test_une_souscription_impayee_d_une_autre_nature_survit(): void
+    {
+        $etudiant = Etudiant::first();
+        $svc = app(AbonnementService::class);
+
+        // L'abandon d'un achat interrompu ne vaut que pour la meme nature.
+        $semaine = $svc->souscrire($etudiant, Tarif::where('code', 'pass_semaine')->first());
+        $svc->souscrire($etudiant, Tarif::where('code', 'ticket_unitaire')->first());
+
+        $this->assertSame(StatutAbonnement::EnAttente, $semaine->refresh()->statut);
+    }
+
+    public function test_un_paiement_en_cours_n_est_pas_abandonne(): void
+    {
+        $etudiant = Etudiant::first();
+        $tarif = Tarif::where('code', 'ticket_unitaire')->first();
+        $svc = app(AbonnementService::class);
+
+        $enCours = $svc->souscrire($etudiant, $tarif);
+
+        // KPay tient le paiement : l'annuler couperait un encaissement que
+        // l'operateur s'apprete a confirmer.
+        TransactionKpay::create([
+            'type' => 'deposit',
+            'external_id' => 'IB-SUB-TESTCUMUL1',
+            'statut' => 'PENDING',
+            'montant' => $enCours->montant_paye_fcfa,
+            'devise' => 'XAF',
+            'payable_type' => Abonnement::class,
+            'payable_id' => $enCours->id,
+        ]);
+
+        $svc->souscrire($etudiant, $tarif);
+
+        $this->assertSame(StatutAbonnement::EnAttente, $enCours->refresh()->statut);
     }
 
     public function test_l_abonnement_devient_utilisable_une_fois_paye(): void

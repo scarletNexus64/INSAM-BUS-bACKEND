@@ -5,11 +5,13 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\AbonnementResource;
 use App\Http\Resources\TarifResource;
+use App\Enums\StatutAbonnement;
 use App\Models\Abonnement;
 use App\Models\Tarif;
 use App\Exceptions\KpayException;
 use App\Models\TransactionKpay;
 use App\Services\AbonnementService;
+use App\Services\BilletterieService;
 use App\Services\Kpay\KpayService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -23,6 +25,7 @@ class AbonnementController extends Controller
     public function __construct(
         private readonly AbonnementService $abonnements,
         private readonly KpayService $kpay,
+        private readonly BilletterieService $billetterie,
     ) {}
 
     /** Grille tarifaire en vigueur. */
@@ -105,14 +108,37 @@ class AbonnementController extends Controller
         ]);
     }
 
-    /** Abonnement actuellement utilisable, pour l'ecran d'accueil de l'app. */
+    /**
+     * Pass dont l'etudiant dispose actuellement.
+     *
+     * Il peut en detenir plusieurs de natures differentes : un forfait
+     * semaine et un ticket d'appoint ne se cumulent pas, ils coexistent.
+     * L'ecran les presente tous ; `abonnement` reste servi pour les
+     * clients qui n'en attendent qu'un.
+     */
     public function actif(Request $request): JsonResponse
     {
-        $abonnement = $this->etudiant($request)->abonnementActif();
+        $etudiant = $this->etudiant($request);
+        $utilisables = $this->billetterie->passUtilisables($etudiant);
+
+        // Un pass actif portant une recharge impayee doit rester visible :
+        // il est utilisable, et son reglement reste a faire.
+        $aRegler = $etudiant->abonnements()
+            ->with('tarif')
+            ->where('statut', StatutAbonnement::EnAttente)
+            ->whereDate('date_fin', '>=', today())
+            ->orderBy('date_fin')
+            ->get();
+
+        $tous = $utilisables->concat($aRegler)->unique('id')->values();
 
         return response()->json([
-            'abonnement' => $abonnement
-                ? new AbonnementResource($abonnement->load('tarif'))
+            'pass' => AbonnementResource::collection($tous),
+            'total_trajets' => $utilisables->sum(
+                fn ($a) => $a->trajets_restants ?? 0,
+            ),
+            'abonnement' => $tous->first()
+                ? new AbonnementResource($tous->first())
                 : null,
         ]);
     }
@@ -181,6 +207,46 @@ class AbonnementController extends Controller
             'reference' => $transaction->reference,
             'motif_echec' => $transaction->motif_echec,
             'abonnement' => new AbonnementResource($abonnement->refresh()->load('tarif')),
+        ]);
+    }
+
+    /**
+     * Jeton QR a afficher sur le pass.
+     *
+     * Il tourne toutes les 30 secondes : une capture d'ecran transmise a un
+     * camarade est sans valeur passe ce delai.
+     */
+    public function jetonQr(Request $request): JsonResponse
+    {
+        $etudiant = $this->etudiant($request);
+        $utilisables = $this->billetterie->passUtilisables($etudiant);
+
+        if ($utilisables->isEmpty()) {
+            return response()->json([
+                'message' => 'Aucun pass valide : souscrivez une formule pour embarquer.',
+                'jeton' => null,
+                'pass' => [],
+            ], 422);
+        }
+
+        $expiration = $this->billetterie->expiration()->toIso8601String();
+
+        // Un QR par pass : l'etudiant qui en detient plusieurs presente
+        // celui qu'il veut voir debite, et le scan ne peut pas se tromper.
+        $pass = $utilisables->map(fn ($abonnement) => [
+            'jeton' => $this->billetterie->genererJeton($etudiant, $abonnement),
+            'abonnement' => new AbonnementResource($abonnement),
+        ]);
+
+        return response()->json([
+            'expire_le' => $expiration,
+            'validite_secondes' => BilletterieService::VALIDITE_SECONDES,
+            'pass' => $pass,
+
+            // Compatibilite : les clients d'avant le choix du pass ne lisent
+            // qu'un jeton unique, celui du titre le plus proche de l'echeance.
+            'jeton' => $pass->first()['jeton'],
+            'abonnement' => $pass->first()['abonnement'],
         ]);
     }
 

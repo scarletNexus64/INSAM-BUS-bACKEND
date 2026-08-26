@@ -13,6 +13,11 @@ class EtudiantResource extends JsonResource
         return [
             'id' => $this->id,
             'matricule_insam' => $this->matricule_insam,
+
+            // Point de ramassage declare : c'est la seule attache
+            // geographique du profil, le campus variant d'un jour a l'autre.
+            'lieu_ramassage' => new LieuResource($this->whenLoaded('lieuRamassage')),
+
             'ligne' => new LigneResource($this->whenLoaded('ligne')),
             'arret' => new ArretResource($this->whenLoaded('arret')),
         ];

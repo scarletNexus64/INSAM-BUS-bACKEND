@@ -77,11 +77,13 @@ class TransactionKpayResource extends Resource
                         'COMPLETED' => 'Réussi',
                         'FAILED' => 'Échoué',
                         'CANCELLED' => 'Annulé',
-                        default => $s,
+                        'REFUNDED' => 'Remboursé',
+                        default => $state,
                     })
                     ->color(fn (string $state) => match ($state) {
                         'COMPLETED' => 'success',
                         'FAILED', 'CANCELLED' => 'danger',
+                        'REFUNDED' => 'gray',
                         'PROCESSING' => 'info',
                         default => 'warning',
                     }),
@@ -114,6 +116,7 @@ class TransactionKpayResource extends Resource
                         'COMPLETED' => 'Réussi',
                         'FAILED' => 'Échoué',
                         'CANCELLED' => 'Annulé',
+                        'REFUNDED' => 'Remboursé',
                     ]),
                 Tables\Filters\TernaryFilter::make('est_test')->label('Mode test'),
             ])

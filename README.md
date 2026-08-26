@@ -61,14 +61,20 @@ php artisan queue:work
 php artisan schedule:work
 ```
 
-Comptes de démonstration (mot de passe `password`) :
+Comptes de démonstration (mot de passe `password` là où il s'applique) :
 
-| Rôle | Identifiant |
-| --- | --- |
-| Administrateur | `admin@insam.bf` / `+22670000001` |
-| Gestionnaire de flotte | `flotte@insam.bf` / `+22670000002` |
-| Chauffeur | `+22670100001` |
-| Étudiant | `+22670200101` |
+| Rôle | Identifiant | Connexion |
+| --- | --- | --- |
+| Administrateur | `admin@insam.bf` / `+22670000001` | mot de passe |
+| Gestionnaire de flotte | `flotte@insam.bf` / `+22670000002` | mot de passe |
+| Chauffeur (apps mobiles) | `chauffeur@insam.edu` / `+237677889900` | mot de passe |
+| Étudiant (apps mobiles) | `etudiant@insam.edu` | code reçu par email |
+| Chauffeur (jeu d'essai) | `+22670100001` | mot de passe |
+| Étudiant (jeu d'essai) | `+22670200101` | mot de passe |
+
+Le compte `etudiant@insam.edu` a son profil déjà complet (ligne Kango,
+matricule `24A0157`) : il entre directement dans l'application. Son code de
+connexion arrive dans Mailpit, sur <http://localhost:8025>.
 
 ## Modèle métier
 
@@ -114,8 +120,9 @@ Base : `/api` — réponses JSON. Authentification : `Authorization: Bearer <tok
 
 | Méthode | Route | Rôle |
 | --- | --- | --- |
-| POST | `/api/inscription` | Inscription étudiant (nom, téléphone, matricule, ligne, arrêt) |
-| POST | `/api/connexion` | Connexion par téléphone + mot de passe |
+| POST | `/api/otp/demander` | Envoie un code à 6 chiffres par email (étudiant) |
+| POST | `/api/otp/verifier` | Échange le code contre un token, crée le compte si besoin |
+| POST | `/api/connexion` | Connexion par téléphone + mot de passe (chauffeur, back-office) |
 | GET | `/api/lignes` | Catalogue des lignes et points de ramassage |
 | GET | `/api/tarifs` | Grille tarifaire |
 | POST | `/api/webhooks/kpay` | Notifications KPay (signature HMAC, pas de token) |
@@ -125,9 +132,40 @@ Base : `/api` — réponses JSON. Authentification : `Authorization: Bearer <tok
 | Méthode | Route |
 | --- | --- |
 | GET | `/api/profil` |
+| PUT | `/api/profil` | Complétion du profil étudiant (identité, matricule, arrêt) |
 | POST | `/api/deconnexion` |
 | GET | `/api/notifications`, `/api/notifications/non-lues` |
 | POST | `/api/notifications/{id}/lire`, `/api/notifications/tout-lire` |
+
+### Connexion étudiante par code (§3.1)
+
+L'étudiant n'a pas de mot de passe : il saisit son adresse, reçoit un code à
+6 chiffres par email, et l'échange contre un token.
+
+```
+POST /api/otp/demander   {"email": "etudiant@insam.edu"}
+  → {"canal": "email", "expire_a": "...", "renvoi_possible_dans": 45}
+
+POST /api/otp/verifier   {"email": "...", "code": "123456"}
+  → {"token": "...", "profil_complet": false, "utilisateur": {...}}
+```
+
+`profil_complet: false` signale à l'application qu'il faut passer par l'écran
+de complétion (`PUT /api/profil`) avant d'entrer. Le matricule y est
+facultatif : l'étudiant qui ne le retrouve pas le renseignera plus tard (US-10).
+
+Une adresse déjà rattachée à un chauffeur ou au back-office ne reçoit pas de
+code : la réponse porte `"canal": "mot_de_passe"` et l'application bascule sur
+`/api/connexion`.
+
+Garde-fous : code valable **10 minutes**, **5 essais** maximum, **45 s** entre
+deux demandes, et limite de débit par IP. Le code n'est jamais stocké en clair.
+
+#### Boîte mail de développement
+
+`server.sh` démarre **Mailpit** s'il est installé (`brew install mailpit`) :
+les codes arrivent sur <http://localhost:8025> au lieu d'être réellement
+envoyés. En production, renseigner un vrai SMTP dans `MAIL_*`.
 
 ### Espace étudiant (`role:etudiant`)
 

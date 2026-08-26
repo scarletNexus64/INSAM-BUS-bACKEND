@@ -195,6 +195,9 @@ mkdir -p "$DOSSIER_LOGS"
 
 if [[ $FRESH -eq 1 ]]; then
     alerte "Réinitialisation complète de la base (--fresh)"
+    # Les jetons de session vivent en base : les applications deja
+    # connectees devront se reconnecter apres cette operation.
+    alerte "Les sessions mobiles ouvertes seront invalidées"
     if ! php artisan migrate:fresh --seed --no-interaction; then
         erreur "La réinitialisation a échoué."
         exit 1
@@ -267,6 +270,14 @@ demarrer "queue"    "$BLEU"    "$DOSSIER_LOGS/queue.log" \
 demarrer "schedule" "$JAUNE"   "$DOSSIER_LOGS/schedule.log" \
     php artisan schedule:work
 
+# Boite mail de developpement : les codes de connexion y arrivent au lieu
+# d'etre reellement envoyes. Absente en production, ou un vrai SMTP prend
+# le relais via MAIL_MAILER.
+if command -v mailpit > /dev/null 2>&1; then
+    demarrer "mailpit"  "$CYAN"    "$DOSSIER_LOGS/mailpit.log" \
+        mailpit --smtp "127.0.0.1:1025" --listen "127.0.0.1:8025"
+fi
+
 # Le log applicatif n'appartient à aucun service : il est suivi à part.
 suivre "laravel" "$CYAN" "$FICHIER_LARAVEL" &
 PIDS+=("$!")
@@ -288,6 +299,9 @@ printf '\n%s%s──────────────────────
 printf '  %sBack-office%s   http://%s:%s/admin\n'  "$GRAS" "$NEUTRE" "$AFFICHAGE_HOTE" "$PORT"
 printf '  %sAPI%s           http://%s:%s/api\n'    "$GRAS" "$NEUTRE" "$AFFICHAGE_HOTE" "$PORT"
 printf '  %sWebSocket%s     ws://%s:%s\n'          "$GRAS" "$NEUTRE" "$AFFICHAGE_HOTE" "$PORT_REVERB"
+if command -v mailpit > /dev/null 2>&1; then
+    printf '  %sMailpit%s       http://%s:8025\n'  "$GRAS" "$NEUTRE" "$AFFICHAGE_HOTE"
+fi
 
 # Utile pour tester l'app Flutter depuis un téléphone du même réseau.
 if [[ -n "$IP_LOCALE" ]]; then

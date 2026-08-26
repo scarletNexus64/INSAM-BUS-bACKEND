@@ -12,7 +12,9 @@ class Etudiant extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['user_id', 'matricule_insam', 'ligne_id', 'arret_id'];
+    protected $fillable = [
+        'user_id', 'matricule_insam', 'ligne_id', 'arret_id', 'lieu_ramassage_id',
+    ];
 
     public function user(): BelongsTo
     {
@@ -27,6 +29,17 @@ class Etudiant extends Model
     public function arret(): BelongsTo
     {
         return $this->belongsTo(Arret::class);
+    }
+
+    /**
+     * Point de ramassage declare par l'etudiant.
+     *
+     * Son campus, lui, change au gre de l'emploi du temps : il n'est pas
+     * enregistre dans le profil.
+     */
+    public function lieuRamassage(): BelongsTo
+    {
+        return $this->belongsTo(Lieu::class, 'lieu_ramassage_id');
     }
 
     public function abonnements(): HasMany

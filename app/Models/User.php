@@ -50,6 +50,12 @@ class User extends Authenticatable implements FilamentUser, HasName
         return $this->hasMany(NotificationApp::class);
     }
 
+    /** Appareils mobiles ou l'utilisateur est connecte, pour le push FCM. */
+    public function appareils(): HasMany
+    {
+        return $this->hasMany(Appareil::class);
+    }
+
     public function getNomCompletAttribute(): string
     {
         return trim("{$this->prenom} {$this->nom}");

@@ -3,7 +3,7 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Resources\LigneResource\Pages;
-use App\Filament\Resources\LigneResource\RelationManagers\ArretsRelationManager;
+use App\Filament\Resources\LigneResource\RelationManagers\ParcoursRelationManager;
 use App\Models\Ligne;
 use Filament\Forms;
 use Filament\Forms\Form;
@@ -123,7 +123,7 @@ class LigneResource extends Resource
     public static function getRelations(): array
     {
         return [
-            ArretsRelationManager::class,
+            ParcoursRelationManager::class,
         ];
     }
 

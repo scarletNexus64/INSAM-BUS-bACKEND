@@ -59,6 +59,7 @@ class ConfigurationKpay extends Page implements HasForms
             'actif' => $config->estActif(),
             'payout_auto' => $config->payoutAutomatique(),
             'montant_min_payout' => $config->montantMinimumPayout(),
+            'url_publique' => $config->urlPublique(),
         ]);
     }
 
@@ -146,16 +147,66 @@ class ConfigurationKpay extends Page implements HasForms
                             ->helperText('Sinon, le versement se déclenche manuellement depuis les clôtures de paie.'),
                     ]),
 
-                Forms\Components\Section::make('URL de notification')
-                    ->description('Renseignez cette URL dans votre tableau de bord KPay '
-                        .'pour recevoir les changements de statut.')
+                Forms\Components\Section::make('URLs de notification (webhooks)')
+                    ->description('KPay accepte quatre URLs : une par famille d’événements, '
+                        .'plus une générique en repli. Recopiez-les dans le tableau de bord KPay. '
+                        .'En développement, le serveur n’est joignable que par un tunnel : '
+                        .'indiquez alors l’adresse publique ci-dessous.')
                     ->schema([
-                        Forms\Components\Placeholder::make('url_webhook')
-                            ->label('URL du webhook')
-                            ->content(fn () => url('/api/webhooks/kpay')),
-                    ]),
+                        Forms\Components\TextInput::make('url_publique')
+                            ->label('Adresse publique de l’application')
+                            ->url()
+                            ->placeholder('https://mon-tunnel.ngrok-free.dev')
+                            ->helperText('Laissez vide pour utiliser l’URL de l’application. '
+                                .'KPay exige HTTPS avec un certificat valide.')
+                            ->live(onBlur: true)
+                            ->columnSpanFull(),
+
+                        Forms\Components\Placeholder::make('url_generique')
+                            ->label('Générique (repli)')
+                            ->content(fn () => $this->urlWebhook('generique'))
+                            ->helperText('Reçoit tout événement dont l’URL dédiée n’est pas définie.'),
+
+                        Forms\Components\Placeholder::make('url_depots')
+                            ->label('Dépôts — payment.*')
+                            ->content(fn () => $this->urlWebhook('depots'))
+                            ->helperText('Encaissement des abonnements étudiants.'),
+
+                        Forms\Components\Placeholder::make('url_retraits')
+                            ->label('Retraits — payout.*')
+                            ->content(fn () => $this->urlWebhook('retraits'))
+                            ->helperText('Versement des primes aux chauffeurs.'),
+
+                        Forms\Components\Placeholder::make('url_remboursements')
+                            ->label('Remboursements — refund.*')
+                            ->content(fn () => $this->urlWebhook('remboursements'))
+                            ->helperText('Un remboursement abouti annule le pass correspondant.'),
+                    ])
+                    ->columns(2),
             ])
             ->statePath('data');
+    }
+
+    /**
+     * URL de callback d'une famille, batie sur l'adresse saisie a l'instant.
+     *
+     * Le champ est « live » : l'URL affichee suit la saisie sans qu'il faille
+     * enregistrer d'abord pour verifier ce qu'on va recopier chez KPay.
+     */
+    protected function urlWebhook(string $famille): string
+    {
+        $racine = rtrim($this->data['url_publique'] ?? '', '/');
+
+        if (blank($racine)) {
+            return app(KpayConfig::class)->urlsWebhook()[$famille];
+        }
+
+        return $racine.match ($famille) {
+            'depots' => '/api/webhook/deposit',
+            'retraits' => '/api/webhook/payout',
+            'remboursements' => '/api/webhook/refunds',
+            default => '/api/webhook/kpay',
+        };
     }
 
     protected function getHeaderActions(): array
@@ -184,6 +235,7 @@ class ConfigurationKpay extends Page implements HasForms
         Parametre::ecrire(KpayConfig::ACTIF, $donnees['actif'] ? '1' : '0', KpayConfig::GROUPE);
         Parametre::ecrire(KpayConfig::PAYOUT_AUTO, $donnees['payout_auto'] ? '1' : '0', KpayConfig::GROUPE);
         Parametre::ecrire(KpayConfig::MONTANT_MIN_PAYOUT, (string) $donnees['montant_min_payout'], KpayConfig::GROUPE);
+        Parametre::ecrire(KpayConfig::URL_PUBLIQUE, $donnees['url_publique'] ?? '', KpayConfig::GROUPE);
 
         // Les secrets ne sont reecrits que s'ils ont ete saisis, et toujours chiffres.
         foreach ([

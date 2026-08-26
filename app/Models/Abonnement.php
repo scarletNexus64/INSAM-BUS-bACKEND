@@ -14,7 +14,8 @@ class Abonnement extends Model
 
     protected $fillable = [
         'etudiant_id', 'tarif_id', 'date_debut', 'date_fin', 'montant_paye_fcfa',
-        'trajets_restants', 'statut', 'moyen_paiement', 'reference_paiement', 'paye_le',
+        'trajets_restants', 'trajets_en_attente', 'montant_du_fcfa',
+        'statut', 'moyen_paiement', 'reference_paiement', 'paye_le',
     ];
 
     protected function casts(): array
@@ -24,6 +25,8 @@ class Abonnement extends Model
             'date_fin' => 'date',
             'montant_paye_fcfa' => 'integer',
             'trajets_restants' => 'integer',
+            'trajets_en_attente' => 'integer',
+            'montant_du_fcfa' => 'integer',
             'statut' => StatutAbonnement::class,
             'paye_le' => 'datetime',
         ];
@@ -42,6 +45,31 @@ class Abonnement extends Model
     public function trajets(): HasMany
     {
         return $this->hasMany(Trajet::class);
+    }
+
+    /**
+     * Somme restant a payer : le pass entier s'il n'a jamais ete regle,
+     * la seule recharge s'il est deja actif.
+     */
+    public function montantARegler(): int
+    {
+        if ($this->statut === StatutAbonnement::EnAttente) {
+            return $this->montant_paye_fcfa + $this->montant_du_fcfa;
+        }
+
+        return $this->statut === StatutAbonnement::Actif ? $this->montant_du_fcfa : 0;
+    }
+
+    /** Des trajets ont ete ajoutes a ce pass et attendent leur reglement. */
+    public function porteUneRecharge(): bool
+    {
+        return $this->trajets_en_attente > 0;
+    }
+
+    /** Ce pass attend un paiement, qu'il soit neuf ou recharge. */
+    public function attendUnPaiement(): bool
+    {
+        return $this->montantARegler() > 0;
     }
 
     public function estUtilisable(): bool

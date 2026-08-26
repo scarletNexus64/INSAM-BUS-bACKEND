@@ -11,6 +11,8 @@ class DatabaseSeeder extends Seeder
         $this->call([
             TarifSeeder::class,
             BaremePrimeSeeder::class,
+            // Les lieux precedent les lignes : un parcours les ordonne.
+            LieuSeeder::class,
             LigneSeeder::class,
             UtilisateurSeeder::class,
         ]);

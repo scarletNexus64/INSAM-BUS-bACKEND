@@ -35,9 +35,21 @@ class TransactionKpay extends Model
         return $this->morphTo();
     }
 
+    /**
+     * Plus aucune evolution n'est attendue de KPay.
+     *
+     * `REFUNDED` en fait partie : sans lui, un rafraichissement relirait le
+     * paiement d'origine, toujours COMPLETED chez KPay, et rouvrirait des
+     * droits que le remboursement vient de retirer.
+     */
     public function estTerminale(): bool
     {
-        return in_array($this->statut, ['COMPLETED', 'FAILED', 'CANCELLED'], true);
+        return in_array($this->statut, ['COMPLETED', 'FAILED', 'CANCELLED', 'REFUNDED'], true);
+    }
+
+    public function estRemboursee(): bool
+    {
+        return $this->statut === 'REFUNDED';
     }
 
     public function estReussie(): bool

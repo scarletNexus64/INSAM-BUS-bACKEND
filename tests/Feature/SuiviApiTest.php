@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\SensParcours;
 use App\Events\PositionBusMiseAJour;
 use App\Models\Affectation;
 use App\Models\Bus;
@@ -9,6 +10,7 @@ use App\Models\Chauffeur;
 use App\Models\Etudiant;
 use App\Models\Ligne;
 use App\Services\PointageService;
+use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Laravel\Sanctum\Sanctum;
@@ -19,22 +21,38 @@ class SuiviApiTest extends TestCase
 {
     use RefreshDatabase;
 
-    protected string $seeder = \Database\Seeders\DatabaseSeeder::class;
+    protected string $seeder = DatabaseSeeder::class;
 
     protected bool $seed = true;
 
-    public function test_le_catalogue_des_lignes_est_public(): void
+    public function test_le_catalogue_des_points_de_ramassage_est_public(): void
     {
-        $this->getJson('/api/lignes')
+        $this->getJson('/api/points-ramassage')
             ->assertOk()
-            ->assertJsonStructure(['data' => [['id', 'code', 'nom', 'arrets' => [['nom', 'latitude', 'longitude']]]]]);
+            ->assertJsonStructure([
+                'data' => [['id', 'nom', 'adresse', 'type', 'latitude', 'longitude']],
+            ])
+            // Un campus n'est jamais propose comme point de ramassage.
+            ->assertJsonMissing(['type' => 'campus']);
+    }
+
+    public function test_le_catalogue_des_parcours_est_public(): void
+    {
+        $this->getJson('/api/parcours')
+            ->assertOk()
+            ->assertJsonStructure([
+                'data' => [['id', 'sens', 'etapes' => [['ordre', 'lieu' => ['id', 'nom']]]]],
+            ]);
     }
 
     public function test_l_etudiant_suit_le_bus_de_sa_ligne_avec_une_estimation(): void
     {
-        $ligne = Ligne::with('arrets')->first();
-        $arret = $ligne->arrets->firstWhere('est_campus', false);
-        $etudiant = Etudiant::with('user')->where('ligne_id', $ligne->id)->first();
+        $ligne = Ligne::with('parcours.etapes.lieu')->first();
+        $arret = $ligne->parcoursAller()->lieuDepart();
+
+        // L'etudiant declare le point de ramassage desservi par ce parcours.
+        $etudiant = Etudiant::with('user')->first();
+        $etudiant->update(['lieu_ramassage_id' => $arret->id]);
 
         $affectation = Affectation::create([
             'bus_id' => Bus::first()->id,
@@ -46,7 +64,12 @@ class SuiviApiTest extends TestCase
         ]);
 
         // Le chauffeur demarre son service : une position est diffusee.
-        app(PointageService::class)->demarrerService($affectation, $arret->latitude, $arret->longitude);
+        app(PointageService::class)->demarrerService(
+            $affectation,
+            $arret->latitude,
+            $arret->longitude,
+            SensParcours::Aller,
+        );
 
         Sanctum::actingAs($etudiant->user);
 
@@ -73,8 +96,8 @@ class SuiviApiTest extends TestCase
     {
         Event::fake([PositionBusMiseAJour::class]);
 
-        $ligne = Ligne::with('arrets')->first();
-        $arret = $ligne->arrets->firstWhere('est_campus', false);
+        $ligne = Ligne::with('parcours.etapes.lieu')->first();
+        $arret = $ligne->parcoursAller()->lieuDepart();
         $chauffeur = Chauffeur::with('user')->first();
 
         $affectation = Affectation::create([

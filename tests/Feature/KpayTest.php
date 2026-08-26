@@ -122,6 +122,125 @@ class KpayTest extends TestCase
         $this->assertSame(StatutAbonnement::Actif, $abonnement->refresh()->statut);
     }
 
+    public function test_l_url_dediee_aux_depots_active_l_abonnement(): void
+    {
+        Http::fake(['*/api/v1/payments/init' => Http::response([
+            'id' => 'pay_dep', 'reference' => 'KPAY-DEP-9', 'status' => 'PENDING', 'isTest' => true,
+        ], 201)]);
+
+        $abonnement = $this->abonnement();
+        $transaction = app(KpayService::class)->encaisserAbonnement($abonnement);
+
+        $charge = [
+            'event' => 'payment.completed',
+            'paymentId' => 'pay_dep',
+            'externalId' => $transaction->external_id,
+            'status' => 'COMPLETED',
+        ];
+
+        $this->postJson('/api/webhook/deposit', $charge, [
+            'X-KPAY-Signature' => hash_hmac('sha256', json_encode($charge), 'whsec_TEST'),
+            'X-KPAY-Event' => 'payment.completed',
+        ])->assertOk();
+
+        $this->assertSame(StatutAbonnement::Actif, $abonnement->refresh()->statut);
+    }
+
+    public function test_un_evenement_adresse_a_la_mauvaise_url_n_est_pas_applique(): void
+    {
+        Http::fake(['*/api/v1/payments/init' => Http::response([
+            'id' => 'pay_mal', 'reference' => 'KPAY-DEP-10', 'status' => 'PENDING', 'isTest' => true,
+        ], 201)]);
+
+        $abonnement = $this->abonnement();
+        $transaction = app(KpayService::class)->encaisserAbonnement($abonnement);
+
+        // Un encaissement presente sur l'URL des retraits : rien ne doit bouger.
+        $charge = [
+            'event' => 'payment.completed',
+            'paymentId' => 'pay_mal',
+            'externalId' => $transaction->external_id,
+            'status' => 'COMPLETED',
+        ];
+
+        $this->postJson('/api/webhook/payout', $charge, [
+            'X-KPAY-Signature' => hash_hmac('sha256', json_encode($charge), 'whsec_TEST'),
+            'X-KPAY-Event' => 'payment.completed',
+        ])->assertStatus(202);
+
+        $this->assertSame('PENDING', $transaction->refresh()->statut);
+        $this->assertSame(StatutAbonnement::EnAttente, $abonnement->refresh()->statut);
+    }
+
+    public function test_un_remboursement_abouti_annule_le_pass(): void
+    {
+        Http::fake(['*/api/v1/payments/init' => Http::response([
+            'id' => 'pay_remb', 'reference' => 'KPAY-DEP-11', 'status' => 'COMPLETED', 'isTest' => true,
+        ], 201)]);
+
+        $abonnement = $this->abonnement();
+        $transaction = app(KpayService::class)->encaisserAbonnement($abonnement);
+
+        // L'encaissement a bien active le pass avant le remboursement.
+        $this->assertSame(StatutAbonnement::Actif, $abonnement->refresh()->statut);
+
+        $charge = [
+            'event' => 'refund.completed',
+            'refundId' => 'ref_1',
+            'originalPaymentId' => 'pay_remb',
+            'status' => 'COMPLETED',
+            'reason' => 'Trajet annulé',
+        ];
+
+        $this->postJson('/api/webhook/refunds', $charge, [
+            'X-KPAY-Signature' => hash_hmac('sha256', json_encode($charge), 'whsec_TEST'),
+            'X-KPAY-Event' => 'refund.completed',
+        ])->assertOk();
+
+        $this->assertSame('REFUNDED', $transaction->refresh()->statut);
+
+        $abonnement->refresh();
+        $this->assertSame(StatutAbonnement::Annule, $abonnement->statut);
+        $this->assertSame(0, $abonnement->trajets_restants);
+        $this->assertFalse($abonnement->estUtilisable());
+    }
+
+    public function test_un_remboursement_echoue_laisse_le_pass_intact(): void
+    {
+        Http::fake(['*/api/v1/payments/init' => Http::response([
+            'id' => 'pay_rk', 'reference' => 'KPAY-DEP-12', 'status' => 'COMPLETED', 'isTest' => true,
+        ], 201)]);
+
+        $abonnement = $this->abonnement();
+        app(KpayService::class)->encaisserAbonnement($abonnement);
+
+        $charge = [
+            'event' => 'refund.failed',
+            'refundId' => 'ref_2',
+            'originalPaymentId' => 'pay_rk',
+            'status' => 'FAILED',
+        ];
+
+        $this->postJson('/api/webhook/refunds', $charge, [
+            'X-KPAY-Signature' => hash_hmac('sha256', json_encode($charge), 'whsec_TEST'),
+            'X-KPAY-Event' => 'refund.failed',
+        ])->assertOk();
+
+        $this->assertSame(StatutAbonnement::Actif, $abonnement->refresh()->statut);
+    }
+
+    public function test_les_urls_de_callback_suivent_l_adresse_publique(): void
+    {
+        Parametre::ecrire(KpayConfig::URL_PUBLIQUE, 'https://tunnel.example.dev/', KpayConfig::GROUPE);
+
+        $urls = app(KpayConfig::class)->urlsWebhook();
+
+        $this->assertSame('https://tunnel.example.dev/api/webhook/kpay', $urls['generique']);
+        $this->assertSame('https://tunnel.example.dev/api/webhook/deposit', $urls['depots']);
+        $this->assertSame('https://tunnel.example.dev/api/webhook/payout', $urls['retraits']);
+        $this->assertSame('https://tunnel.example.dev/api/webhook/refunds', $urls['remboursements']);
+    }
+
     public function test_un_webhook_mal_signe_est_rejete_et_ne_change_rien(): void
     {
         Http::fake(['*/api/v1/payments/init' => Http::response([

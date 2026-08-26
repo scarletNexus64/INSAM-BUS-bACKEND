@@ -3,9 +3,11 @@
 namespace Database\Seeders;
 
 use App\Enums\RoleUtilisateur;
+use App\Enums\TypeLieu;
 use App\Models\Bus;
 use App\Models\Chauffeur;
 use App\Models\Etudiant;
+use App\Models\Lieu;
 use App\Models\Ligne;
 use App\Models\User;
 use Illuminate\Database\Seeder;
@@ -39,6 +41,8 @@ class UtilisateurSeeder extends Seeder
             ],
         );
 
+        $this->comptesDeDemonstration();
+
         // Un bus et un chauffeur par ligne, pour disposer d'un jeu d'essai coherent.
         foreach (Ligne::all()->values() as $index => $ligne) {
             $rang = $index + 1;
@@ -68,7 +72,8 @@ class UtilisateurSeeder extends Seeder
                 ],
             );
 
-            $arret = $ligne->arrets()->where('est_campus', false)->first();
+            // Le point de ramassage vient du parcours aller de la ligne.
+            $lieuRamassage = $ligne->parcoursAller()?->lieuDepart();
 
             for ($i = 1; $i <= 3; $i++) {
                 $userEtudiant = User::updateOrCreate(
@@ -86,13 +91,70 @@ class UtilisateurSeeder extends Seeder
                     ['user_id' => $userEtudiant->id],
                     [
                         'matricule_insam' => sprintf('INS-%02d%03d', $rang, $i),
-                        'ligne_id' => $ligne->id,
-                        'arret_id' => $arret?->id,
+                        'lieu_ramassage_id' => $lieuRamassage?->id,
                     ],
                 );
             }
 
             unset($bus);
         }
+    }
+
+    /**
+     * Comptes utilises par les applications mobiles pendant la recette.
+     *
+     * L'etudiant se connecte par code envoye a son adresse, sans mot de
+     * passe ; le chauffeur, cree ici comme il le serait au back-office,
+     * garde le sien.
+     */
+    private function comptesDeDemonstration(): void
+    {
+        // Point de ramassage du compte de recette, choisi parmi ceux
+        // reellement desservis.
+        $lieuRamassage = Lieu::where('type', TypeLieu::Ramassage)
+            ->where('actif', true)
+            ->whereHas('etapes.parcours', fn ($q) => $q->where('actif', true))
+            ->orderBy('nom')
+            ->first();
+
+        $etudiant = User::updateOrCreate(
+            ['email' => 'etudiant@insam.edu'],
+            [
+                'nom' => 'Boussa',
+                'prenom' => 'Steve',
+                'telephone' => '+237690123456',
+                'role' => RoleUtilisateur::Etudiant,
+                'actif' => true,
+            ],
+        );
+
+        Etudiant::updateOrCreate(
+            ['user_id' => $etudiant->id],
+            [
+                'matricule_insam' => '24A0157',
+                'lieu_ramassage_id' => $lieuRamassage?->id,
+            ],
+        );
+
+        $chauffeur = User::updateOrCreate(
+            ['email' => 'chauffeur@insam.edu'],
+            [
+                'nom' => 'Mbarga',
+                'prenom' => 'Paul',
+                'telephone' => '+237677889900',
+                'password' => 'password',
+                'role' => RoleUtilisateur::Chauffeur,
+                'actif' => true,
+            ],
+        );
+
+        Chauffeur::updateOrCreate(
+            ['user_id' => $chauffeur->id],
+            [
+                'matricule' => 'CH-100',
+                'numero_permis' => 'PB-900100',
+                'disponible_secours' => true,
+            ],
+        );
     }
 }

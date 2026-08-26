@@ -23,6 +23,15 @@ class KpayConfig
     public const PAYOUT_AUTO = 'kpay.payout_auto';
     public const MONTANT_MIN_PAYOUT = 'kpay.montant_min_payout';
 
+    /**
+     * Adresse publique par laquelle KPay atteint l'application.
+     *
+     * En developpement, le serveur ecoute en local et n'est joignable que par
+     * un tunnel (ngrok) : c'est cette adresse, et non celle de l'application,
+     * qui doit figurer dans le tableau de bord KPay.
+     */
+    public const URL_PUBLIQUE = 'kpay.url_publique';
+
     public function urlBase(): string
     {
         return rtrim(Parametre::lire(self::URL_BASE, 'https://admin.kpay.site'), '/');
@@ -67,6 +76,29 @@ class KpayConfig
     public function montantMinimumPayout(): int
     {
         return (int) Parametre::lire(self::MONTANT_MIN_PAYOUT, '100');
+    }
+
+    /** Racine publique des URLs de notification ; l'URL de l'app en repli. */
+    public function urlPublique(): string
+    {
+        return rtrim(Parametre::lire(self::URL_PUBLIQUE) ?: config('app.url'), '/');
+    }
+
+    /**
+     * URLs de callback a declarer dans le tableau de bord KPay.
+     *
+     * @return array<string, string>
+     */
+    public function urlsWebhook(): array
+    {
+        $racine = $this->urlPublique();
+
+        return [
+            'generique' => $racine.'/api/webhook/kpay',
+            'depots' => $racine.'/api/webhook/deposit',
+            'retraits' => $racine.'/api/webhook/payout',
+            'remboursements' => $racine.'/api/webhook/refunds',
+        ];
     }
 
     /** L'environnement decoule du prefixe de la cle publique. */

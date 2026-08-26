@@ -61,7 +61,7 @@ class AffectationResource extends Resource
                         ->relationship(
                             'bus',
                             'immatriculation',
-                            fn (Builder $q) => $q->where('actif', true),
+                            fn (Builder $query) => $query->where('actif', true),
                         )
                         ->required()
                         ->searchable()

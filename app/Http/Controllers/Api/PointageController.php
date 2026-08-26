@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\SensParcours;
 use App\Enums\StatutTournee;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\EffectifRequest;
@@ -32,7 +33,7 @@ class PointageController extends Controller
 
         $affectation = $chauffeur->affectations()
             ->whereDate('date_service', today())
-            ->with(['bus', 'ligne.arrets'])
+            ->with(['bus', 'ligne.parcours.etapes.lieu'])
             ->first();
 
         if (! $affectation) {
@@ -63,21 +64,28 @@ class PointageController extends Controller
 
         $affectation = $chauffeur->affectations()
             ->whereDate('date_service', today())
-            ->with(['bus', 'ligne.arrets'])
+            ->with(['bus', 'ligne.parcours.etapes.lieu'])
             ->firstOrFail();
+
+        $sens = $request->validated('sens');
 
         $tournee = $this->pointages->demarrerService(
             $affectation,
             $request->validated('latitude'),
             $request->validated('longitude'),
+            $sens ? SensParcours::from($sens) : null,
         );
 
         // Les etudiants de l'arret desservi sont prevenus du depart (3.1).
-        $this->notifications->notifierDepartBus($tournee->load('affectation.bus', 'arret'));
+        $this->notifications->notifierDepartBus(
+            $tournee->load('affectation.bus', 'lieu', 'parcours.etapes'),
+        );
 
         return response()->json([
             'message' => 'Service démarré.',
-            'tournee' => new TourneeResource($tournee->load('arret', 'affectation.bus', 'affectation.ligne')),
+            'tournee' => new TourneeResource(
+                $tournee->load('lieu', 'parcours.etapes.lieu', 'affectation.bus', 'affectation.ligne'),
+            ),
         ], 201);
     }
 
