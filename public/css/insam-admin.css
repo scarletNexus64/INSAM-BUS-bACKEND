@@ -1,0 +1,195 @@
+/*
+ * INSAM BUS — ajustements du back-office Filament.
+ *
+ * Deux objectifs :
+ *   1. démarquer visuellement la barre latérale et séparer ses sections ;
+ *   2. rendre le tableau de bord exploitable sur tablette et téléphone.
+ *
+ * Feuille servie telle quelle (pas de build) et injectée via un render hook.
+ */
+
+:root {
+    --insam-aside-fond: #f1f5f9;
+    --insam-aside-bord: #cbd5e1;
+    --insam-groupe-texte: #475569;
+    --insam-groupe-trait: #e2e8f0;
+    --insam-actif-fond: #e0edff;
+    --insam-actif-texte: #1d4ed8;
+}
+
+/* ------------------------------------------------------------------ *
+ * 1. Barre latérale — la rendre lisible et structurée
+ * ------------------------------------------------------------------ */
+
+/* Un fond légèrement teinté détache l'aside du contenu, resté blanc. */
+.fi-sidebar,
+.fi-sidebar-nav {
+    background-color: var(--insam-aside-fond);
+}
+
+.fi-sidebar {
+    border-right: 1px solid var(--insam-aside-bord);
+}
+
+/* L'en-tête (logo) se distingue du reste de la navigation. */
+.fi-sidebar-header {
+    background-color: var(--insam-aside-fond);
+    border-bottom: 1px solid var(--insam-aside-bord);
+    box-shadow: none;
+}
+
+/* Chaque groupe devient un bloc identifiable, séparé par un filet. */
+.fi-sidebar-group + .fi-sidebar-group {
+    margin-top: 0.5rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--insam-groupe-trait);
+}
+
+/* Le libellé du groupe se lit comme un titre de section, pas comme un item. */
+.fi-sidebar-group-label {
+    color: var(--insam-groupe-texte);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+/* Les items reprennent le blanc : ils ressortent sur le fond du groupe. */
+.fi-sidebar-item-button:hover {
+    background-color: #ffffff;
+}
+
+.fi-sidebar-item-active .fi-sidebar-item-button {
+    background-color: var(--insam-actif-fond);
+    box-shadow: inset 3px 0 0 var(--insam-actif-texte);
+}
+
+.fi-sidebar-item-active .fi-sidebar-item-label,
+.fi-sidebar-item-active .fi-sidebar-item-icon {
+    color: var(--insam-actif-texte);
+    font-weight: 600;
+}
+
+/* Le logo ne doit jamais déborder de la largeur de l'aside. */
+.fi-logo {
+    max-width: 100%;
+    height: auto;
+    object-fit: contain;
+}
+
+/* ------------------------------------------------------------------ *
+ * 2. Tablette — la grille des indicateurs passe à deux colonnes
+ * ------------------------------------------------------------------ */
+
+@media (max-width: 1024px) {
+    .fi-wi-stats-overview-stats-ctn {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+
+    /* Une carte plus basse laisse voir les widgets qui la suivent. */
+    .insam-carte {
+        height: 380px !important;
+    }
+}
+
+/* ------------------------------------------------------------------ *
+ * 3. Téléphone — priorité à la lisibilité verticale
+ * ------------------------------------------------------------------ */
+
+@media (max-width: 640px) {
+    /* Les indicateurs s'empilent : deux colonnes tronqueraient les montants. */
+    .fi-wi-stats-overview-stats-ctn {
+        grid-template-columns: minmax(0, 1fr) !important;
+        gap: 0.75rem !important;
+    }
+
+    .fi-wi-stats-overview-stat {
+        padding: 0.875rem 1rem;
+    }
+
+    .fi-wi-stats-overview-stat-value {
+        font-size: 1.375rem;
+        line-height: 1.75rem;
+    }
+
+    .fi-wi-stats-overview-stat-description {
+        font-size: 0.75rem;
+    }
+
+    .insam-carte {
+        height: 300px !important;
+    }
+
+    /* Marges resserrées : sur un écran étroit, chaque pixel compte. */
+    .fi-main {
+        padding-left: 0.75rem;
+        padding-right: 0.75rem;
+    }
+
+    .fi-page-header,
+    .fi-section-content {
+        padding-left: 0.875rem;
+        padding-right: 0.875rem;
+    }
+
+    .fi-header-heading {
+        font-size: 1.25rem;
+        line-height: 1.75rem;
+    }
+
+    /* Les tables larges défilent horizontalement plutôt que de déborder,
+       avec une inertie native sur iOS. */
+    .fi-ta-ctn {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .fi-ta-table {
+        min-width: 40rem;
+    }
+
+    /* Les actions de table s'alignent à droite et restent atteignables. */
+    .fi-ta-actions {
+        justify-content: flex-end;
+    }
+
+    /* Les boutons d'en-tête occupent la largeur : cibles tactiles confortables. */
+    .fi-header-actions {
+        width: 100%;
+        flex-wrap: wrap;
+    }
+
+    .fi-header-actions .fi-btn {
+        flex: 1 1 auto;
+        justify-content: center;
+    }
+
+    /* Les modales prennent tout l'écran plutôt que de flotter à l'étroit. */
+    .fi-modal-window {
+        margin: 0.5rem;
+        max-height: calc(100vh - 1rem);
+    }
+
+    /* Les formulaires repassent sur une seule colonne. */
+    .fi-fo-component-ctn > .grid {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+}
+
+/* ------------------------------------------------------------------ *
+ * 4. Tactile — cibles d'au moins 40 px, quelle que soit la taille d'écran
+ * ------------------------------------------------------------------ */
+
+@media (hover: none) and (pointer: coarse) {
+    .fi-sidebar-item-button,
+    .fi-btn,
+    .fi-ta-action {
+        min-height: 2.5rem;
+    }
+
+    .fi-ta-header-cell,
+    .fi-ta-cell {
+        padding-top: 0.75rem;
+        padding-bottom: 0.75rem;
+    }
+}
