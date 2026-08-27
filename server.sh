@@ -202,6 +202,14 @@ if [[ $FRESH -eq 1 ]]; then
         erreur "La réinitialisation a échoué."
         exit 1
     fi
+
+    # Le service du jour ne fait pas partie du socle : il occuperait un bus
+    # à la date du jour et ferait échouer les tests, qui créent le leur.
+    # Sans lui, l'espace chauffeur n'a pourtant rien à pointer.
+    php artisan db:seed --class=AffectationSeeder --no-interaction >/dev/null 2>&1 \
+        && succes "Affectations du jour posées" \
+        || alerte "Affectations du jour non posées (voir AffectationSeeder)"
+
     succes "Base réinitialisée et peuplée"
 else
     # Une migration en attente provoquerait des erreurs difficiles à diagnostiquer.

@@ -36,6 +36,8 @@ class BilletterieTest extends TestCase
 
     private $arret;
 
+    private $terminus;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -44,6 +46,9 @@ class BilletterieTest extends TestCase
         $parcours = $ligne->parcoursAller();
 
         $this->arret = $parcours->lieuDepart();
+        // La cloture d'un tour se pointe au terminus, pas au point de
+        // ramassage : le controle de zone (3.4) porte sur lui.
+        $this->terminus = $parcours->lieuTerminus();
         $this->chauffeur = Chauffeur::with('user')->first();
 
         $this->affectation = Affectation::create([
@@ -182,9 +187,9 @@ class BilletterieTest extends TestCase
         $this->postJson("/api/chauffeur/tournees/{$tournee->id}/effectif", $surPlace + ['effectif' => 1])->assertOk();
         $this->postJson("/api/chauffeur/tournees/{$tournee->id}/depart", $surPlace)->assertOk();
         $this->postJson("/api/chauffeur/tournees/{$tournee->id}/terminer", [
-            'latitude' => $this->arret->latitude,
-            'longitude' => $this->arret->longitude,
-        ]);
+            'latitude' => $this->terminus->latitude,
+            'longitude' => $this->terminus->longitude,
+        ])->assertOk();
 
         $suivante = $this->tourneeAuPoint();
 

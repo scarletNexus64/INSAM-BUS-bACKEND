@@ -15,9 +15,15 @@ class DatabaseSeeder extends Seeder
             LieuSeeder::class,
             LigneSeeder::class,
             UtilisateurSeeder::class,
-            // Les affectations viennent en dernier : elles s'appuient sur les
-            // chauffeurs, les bus et les lignes crees plus haut.
-            AffectationSeeder::class,
         ]);
+
+        // Les affectations du jour ne font PAS partie du socle : elles
+        // occupent un bus a la date du jour, et chaque test qui cree la
+        // sienne buterait sur la contrainte d'unicite (bus, date).
+        //
+        // Elles se posent a part, pour un environnement de demonstration :
+        //     php artisan db:seed --class=AffectationSeeder
+        //
+        // `server.sh --fresh` s'en charge apres la reinitialisation.
     }
 }
