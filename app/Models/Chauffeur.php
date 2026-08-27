@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Chauffeur extends Model
 {
@@ -51,6 +52,12 @@ class Chauffeur extends Model
     public function cloturesPaie(): HasMany
     {
         return $this->hasMany(CloturePaie::class);
+    }
+
+    /** Etat « en ligne » et derniere position connue (3.1). */
+    public function presence(): HasOne
+    {
+        return $this->hasOne(PresenceChauffeur::class);
     }
 
     /** Cagnotte du mois en cours : somme des primes validees ou payees (3.3). */

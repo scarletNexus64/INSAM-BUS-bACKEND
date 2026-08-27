@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\EmbarquementController;
 use App\Http\Controllers\Api\KpayWebhookController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\PointageController;
+use App\Http\Controllers\Api\PresenceController;
 use App\Http\Controllers\Api\PrimeController;
 use App\Http\Controllers\Api\ReseauController;
 use App\Http\Controllers\Api\SecoursController;
@@ -40,6 +41,11 @@ Route::get('points-ramassage', [ReseauController::class, 'pointsRamassage']);
 Route::get('lieux', [ReseauController::class, 'lieux']);
 Route::get('parcours', [ReseauController::class, 'parcours']);
 Route::get('lignes', [SuiviController::class, 'lignes']);
+
+// Bus actuellement en ligne, stationnes comme en circulation. Publique :
+// elle ne porte qu'une immatriculation et une position, soit ce qu'un
+// passant lit sur le flanc du vehicule.
+Route::get('bus-en-ligne', [PresenceController::class, 'busEnLigne']);
 
 // Parametres de connexion temps reel (cle publique uniquement).
 Route::get('temps-reel', [SuiviController::class, 'configTempsReel']);
@@ -113,6 +119,13 @@ Route::middleware('auth:sanctum')->group(function () {
     // --- Espace chauffeur (3.2 et 3.3) -----------------------------------
 
     Route::middleware('role:chauffeur')->prefix('chauffeur')->group(function () {
+
+        // Presence en ligne : le chauffeur diffuse sa position des
+        // l'ouverture de l'application, sans attendre un tour demarre. Le
+        // debit autorise couvre un battement toutes les dix secondes.
+        Route::post('presence', [PresenceController::class, 'battre'])
+            ->middleware('throttle:30,1');
+        Route::delete('presence', [PresenceController::class, 'quitter']);
 
         Route::get('service-du-jour', [PointageController::class, 'serviceDuJour']);
 

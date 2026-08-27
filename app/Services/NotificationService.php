@@ -8,6 +8,7 @@ use App\Events\AlerteDiffusee;
 use App\Jobs\EnvoyerPush;
 use App\Models\Abonnement;
 use App\Models\Etudiant;
+use App\Models\Lieu;
 use App\Models\MissionSecours;
 use App\Models\NotificationApp;
 use App\Models\Panne;
@@ -238,6 +239,64 @@ class NotificationService
     }
 
     /** @param Collection<int, User> $destinataires */
+    /**
+     * Previent les etudiants d'un arret que leur bus approche (CDC 3.1).
+     *
+     * Declenchee par la geofence serveur, a partir des positions remontees
+     * par le chauffeur. L'idempotence est assuree en amont par
+     * ApprocheArret : ce service ne fait qu'envoyer.
+     *
+     * Seuls les etudiants montant a CE lieu sont prevenus — les autres
+     * arrets du parcours auront leur propre alerte quand le bus s'en
+     * approchera a son tour.
+     */
+    public function notifierBusApproche(Tournee $tournee, Lieu $lieu, int $distanceMetres, ?int $minutes): void
+    {
+        $immatriculation = $tournee->affectation->bus->immatriculation;
+
+        // Une estimation absente ne doit pas produire « dans 0 min » : on
+        // se rabat alors sur la distance, qui est toujours connue ici.
+        $delai = $minutes !== null && $minutes > 0
+            ? "dans environ {$minutes} min"
+            : "a moins de {$distanceMetres} m";
+
+        $this->envoyer(
+            $this->etudiantsDuLieu($lieu),
+            'bus_approche',
+            'Votre bus arrive',
+            "Le bus {$immatriculation} approche de « {$lieu->nom} », {$delai}. Preparez-vous a monter.",
+            [
+                'tournee_id' => $tournee->id,
+                'lieu_id' => $lieu->id,
+                'bus_id' => $tournee->affectation->bus_id,
+                'distance_metres' => $distanceMetres,
+                'minutes_estimees' => $minutes,
+            ],
+        );
+    }
+
+    /**
+     * Etudiants rattachés à un seul lieu de ramassage, pass valide.
+     *
+     * Meme filtre d'abonnement que etudiantsDesservis : prevenir qui ne
+     * peut pas monter n'aurait pas de sens.
+     */
+    private function etudiantsDuLieu(Lieu $lieu): Collection
+    {
+        return Etudiant::where('lieu_ramassage_id', $lieu->id)
+            ->whereHas('abonnements', fn ($q) => $q
+                ->where('statut', StatutAbonnement::Actif)
+                ->whereDate('date_debut', '<=', today())
+                ->whereDate('date_fin', '>=', today())
+                ->where(fn ($q) => $q
+                    ->whereNull('trajets_restants')
+                    ->orWhere('trajets_restants', '>', 0)))
+            ->with('user')
+            ->get()
+            ->pluck('user')
+            ->filter();
+    }
+
     private function envoyer(Collection $destinataires, string $type, string $titre, string $message, array $donnees = []): void
     {
         foreach ($destinataires as $user) {

@@ -13,6 +13,7 @@ use App\Http\Resources\UserResource;
 use App\Models\Etudiant;
 use App\Models\User;
 use App\Services\OtpService;
+use App\Services\PresenceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -203,9 +204,18 @@ class AuthController extends Controller
     }
 
     /** Revoque le token courant. */
-    public function deconnexion(Request $request): JsonResponse
+    public function deconnexion(Request $request, PresenceService $presences): JsonResponse
     {
-        $request->user()->currentAccessToken()->delete();
+        $utilisateur = $request->user();
+
+        // Un chauffeur qui se deconnecte doit quitter la carte des
+        // etudiants sur-le-champ : attendre l'expiration du delai de grace
+        // laisserait un bus fantome stationne a sa derniere position.
+        if ($chauffeur = $utilisateur->chauffeur) {
+            $presences->quitter($chauffeur);
+        }
+
+        $utilisateur->currentAccessToken()->delete();
 
         return response()->json(['message' => 'Déconnexion effectuée.']);
     }
