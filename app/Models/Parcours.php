@@ -58,9 +58,14 @@ class Parcours extends Model
     /** Dernier lieu : sa validation clôt le tour. */
     public function lieuTerminus(): ?Lieu
     {
+        // `etapes()` trie deja par ordre croissant : un `orderByDesc` ne
+        // ferait que s'ajouter en second critere, sans rien renverser. Le
+        // tri est donc vide avant d'etre repose, faute de quoi le terminus
+        // serait le premier arret et le controle de zone de cloture (3.4)
+        // se laisserait valider n'importe ou sur le parcours.
         return $this->etapes()
             ->with('lieu')
-            ->orderByDesc('ordre')
+            ->reorder('ordre', 'desc')
             ->first()
             ?->lieu;
     }

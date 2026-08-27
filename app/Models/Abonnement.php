@@ -14,6 +14,7 @@ class Abonnement extends Model
 
     protected $fillable = [
         'etudiant_id', 'tarif_id', 'date_debut', 'date_fin', 'montant_paye_fcfa',
+        'rappel_expiration_envoye_le',
         'trajets_restants', 'trajets_en_attente', 'montant_du_fcfa',
         'statut', 'moyen_paiement', 'reference_paiement', 'paye_le',
     ];
@@ -23,6 +24,7 @@ class Abonnement extends Model
         return [
             'date_debut' => 'date',
             'date_fin' => 'date',
+            'rappel_expiration_envoye_le' => 'datetime',
             'montant_paye_fcfa' => 'integer',
             'trajets_restants' => 'integer',
             'trajets_en_attente' => 'integer',

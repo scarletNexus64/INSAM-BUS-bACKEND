@@ -52,6 +52,11 @@ class SecoursService
             PanneDeclaree::dispatch($panne->load('bus', 'chauffeur.user'));
             $this->notifications->alerterGestionnairesPanne($panne);
 
+            // Les etudiants qui attendent a l'arret sont les premiers
+            // concernes : ils sont prevenus sans attendre qu'un secours
+            // soit affecte (3.1).
+            $this->notifications->notifierEtudiantsPanne($panne->load('tournee.parcours.etapes'));
+
             return $panne;
         });
     }
@@ -96,6 +101,12 @@ class SecoursService
             $panne->update(['statut' => StatutPanne::PriseEnCharge]);
 
             $this->notifications->notifierMissionSecours($mission);
+
+            // Le vehicule de remplacement est connu : les etudiants peuvent
+            // decider d'attendre plutot que de partir a pied.
+            $this->notifications->notifierSecoursEnRoute(
+                $mission->load('bus', 'panne.tournee.parcours.etapes'),
+            );
 
             return $mission;
         });

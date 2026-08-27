@@ -46,7 +46,7 @@ class PointageController extends Controller
 
         $enCours = $affectation->tournees()
             ->whereNotIn('statut', [StatutTournee::Termine, StatutTournee::Annule])
-            ->with('arret')
+            ->with('lieu', 'parcours.etapes.lieu')
             ->first();
 
         return response()->json([
@@ -102,7 +102,7 @@ class PointageController extends Controller
 
         return response()->json([
             'message' => 'Arrivée au point enregistrée.',
-            'tournee' => new TourneeResource($tournee->load('arret', 'affectation.bus')),
+            'tournee' => new TourneeResource($tournee->load('lieu', 'parcours.etapes.lieu', 'affectation.bus', 'affectation.ligne')),
         ]);
     }
 
@@ -120,7 +120,7 @@ class PointageController extends Controller
 
         return response()->json([
             'message' => 'Effectif enregistré.',
-            'tournee' => new TourneeResource($tournee->load('arret', 'affectation.bus')),
+            'tournee' => new TourneeResource($tournee->load('lieu', 'parcours.etapes.lieu', 'affectation.bus', 'affectation.ligne')),
         ]);
     }
 
@@ -137,7 +137,7 @@ class PointageController extends Controller
 
         return response()->json([
             'message' => 'Départ enregistré, bus en transit.',
-            'tournee' => new TourneeResource($tournee->load('arret', 'affectation.bus')),
+            'tournee' => new TourneeResource($tournee->load('lieu', 'parcours.etapes.lieu', 'affectation.bus', 'affectation.ligne')),
         ]);
     }
 
@@ -154,7 +154,42 @@ class PointageController extends Controller
 
         return response()->json([
             'message' => 'Tour terminé.',
-            'tournee' => new TourneeResource($tournee->load('arret', 'affectation.bus')),
+            'tournee' => new TourneeResource($tournee->load('lieu', 'parcours.etapes.lieu', 'affectation.bus', 'affectation.ligne')),
+        ]);
+    }
+
+    /**
+     * Signalement d'un retard par le chauffeur (US-04).
+     *
+     * Le CDC exige que l'etudiant soit prevenu d'un retard ; le declencheur
+     * naturel est le chauffeur, seul a savoir s'il est pris dans un
+     * embouteillage ou retenu au depot. Le back-office garde la main par
+     * ailleurs pour un changement de vehicule.
+     */
+    public function signalerRetard(Request $request, Tournee $tournee): JsonResponse
+    {
+        $this->autoriser($request, $tournee);
+
+        if (in_array($tournee->statut, [StatutTournee::Termine, StatutTournee::Annule], true)) {
+            return response()->json([
+                'message' => 'Ce tour est clos : le retard ne concerne plus personne.',
+                'raison' => 'tour_clos',
+            ], 422);
+        }
+
+        $donnees = $request->validate([
+            'minutes' => ['required', 'integer', 'min:1', 'max:180'],
+            'motif' => ['nullable', 'string', 'max:200'],
+        ]);
+
+        $this->notifications->notifierRetardDeclare(
+            $tournee->load('parcours.etapes', 'affectation.bus'),
+            $donnees['minutes'],
+            $donnees['motif'] ?? null,
+        );
+
+        return response()->json([
+            'message' => 'Les étudiants desservis ont été prévenus du retard.',
         ]);
     }
 

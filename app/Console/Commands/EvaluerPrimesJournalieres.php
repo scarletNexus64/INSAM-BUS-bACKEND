@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Chauffeur;
 use App\Services\AbonnementService;
+use App\Services\NotificationService;
 use App\Services\PrimeService;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
@@ -18,7 +19,11 @@ class EvaluerPrimesJournalieres extends Command
 
     protected $description = 'Évalue les primes d’assiduité du jour et expire les abonnements échus.';
 
-    public function handle(PrimeService $primes, AbonnementService $abonnements): int
+    public function handle(
+        PrimeService $primes,
+        AbonnementService $abonnements,
+        NotificationService $notifications,
+    ): int
     {
         $jour = $this->option('jour')
             ? CarbonImmutable::parse($this->option('jour'))
@@ -35,9 +40,17 @@ class EvaluerPrimesJournalieres extends Command
             }
         }
 
+        // Le rappel part AVANT l'expiration : une fois le pass echu, il
+        // n'y a plus de renouvellement a sauver.
+        $rappeles = $abonnements->rappelerPassBientotExpires($notifications);
+
         $expires = $abonnements->expirerAbonnementsEchus();
 
-        $this->info("{$creditees} prime(s) d’assiduité créditée(s), {$expires} abonnement(s) expiré(s).");
+        $this->info(
+            "{$creditees} prime(s) d’assiduité créditée(s), "
+                ."{$rappeles} rappel(s) d’expiration envoyé(s), "
+                ."{$expires} abonnement(s) expiré(s).",
+        );
 
         return self::SUCCESS;
     }

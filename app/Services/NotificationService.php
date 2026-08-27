@@ -6,6 +6,7 @@ use App\Enums\RoleUtilisateur;
 use App\Enums\StatutAbonnement;
 use App\Events\AlerteDiffusee;
 use App\Jobs\EnvoyerPush;
+use App\Models\Abonnement;
 use App\Models\Etudiant;
 use App\Models\MissionSecours;
 use App\Models\NotificationApp;
@@ -80,6 +81,125 @@ class NotificationService
             ->get()
             ->pluck('user')
             ->filter();
+    }
+
+    /**
+     * Previent les etudiants que le bus qu'ils attendent est en panne (3.1).
+     *
+     * Ils sont les premiers concernes : ils patientent a l'arret sans savoir
+     * pourquoi le bus ne vient pas. L'alerte part donc des la declaration,
+     * sans attendre qu'un secours soit affecte — l'attente informee vaut
+     * mieux que le silence, et un second message suivra des que le bus de
+     * remplacement sera connu.
+     */
+    public function notifierEtudiantsPanne(Panne $panne): void
+    {
+        $tournee = $panne->tournee;
+
+        if (! $tournee) {
+            return;
+        }
+
+        $this->envoyer(
+            $this->etudiantsDesservis($tournee),
+            'breakdown',
+            'Incident sur votre trajet',
+            "Le bus {$panne->bus->immatriculation} est immobilisé. "
+                .'La régulation cherche un véhicule de remplacement.',
+            ['panne_id' => $panne->id, 'tournee_id' => $tournee->id],
+        );
+    }
+
+    /**
+     * Rassure les etudiants une fois le bus de secours connu (3.1).
+     *
+     * C'est la seule information qui leur permet de decider s'ils attendent
+     * ou s'ils partent a pied.
+     */
+    public function notifierSecoursEnRoute(MissionSecours $mission): void
+    {
+        $tournee = $mission->panne->tournee;
+
+        if (! $tournee) {
+            return;
+        }
+
+        $immatriculation = $mission->bus?->immatriculation;
+
+        $this->envoyer(
+            $this->etudiantsDesservis($tournee),
+            'changement_vehicule',
+            'Un autre bus arrive',
+            $immatriculation
+                ? "Le bus {$immatriculation} prend le relais et se dirige vers votre arrêt."
+                : 'Un bus de remplacement se dirige vers votre arrêt.',
+            [
+                'mission_id' => $mission->id,
+                'panne_id' => $mission->panne_id,
+                'tournee_id' => $tournee->id,
+            ],
+        );
+    }
+
+    /**
+     * Previent les etudiants d'un retard declare par le chauffeur (US-04).
+     *
+     * Le motif vient du chauffeur lui-meme : lui seul sait s'il est pris
+     * dans un embouteillage ou retenu au depot.
+     */
+    public function notifierRetardDeclare(Tournee $tournee, int $minutes, ?string $motif = null): void
+    {
+        $message = "Votre bus a environ {$minutes} minutes de retard.";
+
+        if (filled($motif)) {
+            $message .= " Motif : {$motif}.";
+        }
+
+        $this->envoyer(
+            $this->etudiantsDesservis($tournee),
+            'retard',
+            'Retard sur votre trajet',
+            $message,
+            [
+                'tournee_id' => $tournee->id,
+                'minutes_retard' => $minutes,
+            ],
+        );
+    }
+
+    /**
+     * Rappelle a un etudiant que son pass arrive a echeance (3.1).
+     *
+     * Un pass qui expire en silence, c'est un renouvellement perdu et un
+     * etudiant refuse a la montee sans comprendre pourquoi.
+     */
+    public function notifierPassBientotExpire(Abonnement $abonnement): void
+    {
+        $user = $abonnement->etudiant?->user;
+
+        if (! $user) {
+            return;
+        }
+
+        $jours = (int) today()->diffInDays($abonnement->date_fin, false);
+
+        $echeance = match (true) {
+            $jours <= 0 => 'expire aujourd’hui',
+            $jours === 1 => 'expire demain',
+            default => "expire dans {$jours} jours",
+        };
+
+        $this->envoyer(
+            collect([$user]),
+            'pass_expire',
+            'Votre pass arrive à échéance',
+            "Votre pass {$echeance}. Renouvelez-le pour continuer à monter à bord.",
+            [
+                'abonnement_id' => $abonnement->id,
+                'date_fin' => $abonnement->date_fin?->toDateString(),
+                'jours_restants' => $jours,
+            ],
+        );
     }
 
     /** Remonte une panne aux gestionnaires de flotte. */

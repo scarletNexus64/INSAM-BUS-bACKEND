@@ -200,6 +200,32 @@ class AbonnementService
         });
     }
 
+    /**
+     * Previent les etudiants dont le pass arrive a echeance (3.1).
+     *
+     * Le rappel ne part qu'une fois par abonnement : sans ce garde-fou, la
+     * tache quotidienne repeterait le meme message chaque jour du seuil.
+     * Renvoie le nombre d'etudiants prevenus.
+     */
+    public function rappelerPassBientotExpires(NotificationService $notifications, int $seuilJours = 2): int
+    {
+        $echeance = today()->addDays($seuilJours);
+
+        $abonnements = Abonnement::where('statut', StatutAbonnement::Actif)
+            ->whereNull('rappel_expiration_envoye_le')
+            ->whereDate('date_fin', '>=', today())
+            ->whereDate('date_fin', '<=', $echeance)
+            ->with('etudiant.user')
+            ->get();
+
+        foreach ($abonnements as $abonnement) {
+            $notifications->notifierPassBientotExpire($abonnement);
+            $abonnement->forceFill(['rappel_expiration_envoye_le' => now()])->save();
+        }
+
+        return $abonnements->count();
+    }
+
     /** Bascule en "expire" les abonnements dont la date de fin est depassee. */
     public function expirerAbonnementsEchus(): int
     {

@@ -119,7 +119,7 @@ class EmbarquementController extends Controller
 
         return response()->json([
             'message' => 'Écart justifié, vous pouvez déclarer le départ.',
-            'tournee' => new TourneeResource($tournee->load('arret', 'affectation.bus')),
+            'tournee' => new TourneeResource($tournee->load('lieu', 'parcours.etapes.lieu', 'affectation.bus', 'affectation.ligne')),
             'comptage' => $this->comptage($tournee),
         ]);
     }

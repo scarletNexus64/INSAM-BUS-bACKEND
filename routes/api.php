@@ -131,6 +131,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('tournees/{tournee}/terminer', [PointageController::class, 'terminer']);
         Route::post('tournees/{tournee}/position', [PointageController::class, 'remonterPosition']);
 
+        // Signalement d'un retard : previent les etudiants desservis (US-04).
+        Route::post('tournees/{tournee}/retard', [PointageController::class, 'signalerRetard'])
+            ->middleware('throttle:10,1');
+
         // Pannes et missions de secours.
         Route::post('pannes', [SecoursController::class, 'declarerPanne']);
         Route::get('missions', [SecoursController::class, 'mesMissions']);
