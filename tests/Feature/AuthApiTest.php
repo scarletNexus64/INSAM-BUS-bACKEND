@@ -4,18 +4,15 @@ namespace Tests\Feature;
 
 use App\Enums\RoleUtilisateur;
 use App\Enums\TypeLieu;
-use App\Mail\CodeConnexionMail;
 use App\Models\Etudiant;
 use App\Models\Lieu;
 use App\Models\User;
-use App\Services\OtpService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Mail;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
-/** Connexion par code a usage unique et completion du profil (3.1). */
+/** Connexion par PIN et completion du profil (3.1). */
 class AuthApiTest extends TestCase
 {
     use RefreshDatabase;
@@ -23,106 +20,6 @@ class AuthApiTest extends TestCase
     protected string $seeder = DatabaseSeeder::class;
 
     protected bool $seed = true;
-
-    public function test_une_demande_de_code_envoie_un_email(): void
-    {
-        Mail::fake();
-
-        $this->postJson('/api/otp/demander', ['email' => 'awa@insam.edu'])
-            ->assertOk()
-            ->assertJsonPath('canal', 'email')
-            ->assertJsonStructure(['message', 'expire_a', 'renvoi_possible_dans']);
-
-        Mail::assertSent(CodeConnexionMail::class, fn ($mail) => $mail->hasTo('awa@insam.edu'));
-
-        $this->assertDatabaseHas('codes_otp', ['email' => 'awa@insam.edu']);
-    }
-
-    public function test_un_chauffeur_ne_recoit_pas_de_code(): void
-    {
-        Mail::fake();
-
-        $chauffeur = User::where('role', RoleUtilisateur::Chauffeur)->first();
-        $chauffeur->update(['email' => 'paul@insam.edu']);
-
-        $this->postJson('/api/otp/demander', ['email' => 'paul@insam.edu'])
-            ->assertOk()
-            ->assertJsonPath('canal', 'mot_de_passe')
-            ->assertJsonPath('role', 'chauffeur');
-
-        Mail::assertNothingSent();
-    }
-
-    public function test_le_bon_code_ouvre_une_session_et_cree_le_compte(): void
-    {
-        $code = $this->demanderCodePour('nouvelle@insam.edu');
-
-        $this->postJson('/api/otp/verifier', [
-            'email' => 'nouvelle@insam.edu',
-            'code' => $code,
-        ])
-            ->assertOk()
-            ->assertJsonStructure(['token', 'profil_complet', 'utilisateur'])
-            // Le compte vient d'etre cree : son profil reste a completer.
-            ->assertJsonPath('profil_complet', false)
-            ->assertJsonPath('utilisateur.role', 'etudiant');
-
-        $this->assertDatabaseHas('users', [
-            'email' => 'nouvelle@insam.edu',
-            'role' => 'etudiant',
-        ]);
-    }
-
-    public function test_un_mauvais_code_est_refuse(): void
-    {
-        $this->demanderCodePour('awa@insam.edu');
-
-        $this->postJson('/api/otp/verifier', [
-            'email' => 'awa@insam.edu',
-            'code' => '000000',
-        ])
-            ->assertStatus(422)
-            ->assertJsonPath('raison', 'code_incorrect');
-    }
-
-    public function test_un_code_ne_sert_qu_une_fois(): void
-    {
-        $code = $this->demanderCodePour('awa@insam.edu');
-
-        $this->postJson('/api/otp/verifier', ['email' => 'awa@insam.edu', 'code' => $code])
-            ->assertOk();
-
-        $this->postJson('/api/otp/verifier', ['email' => 'awa@insam.edu', 'code' => $code])
-            ->assertStatus(422)
-            ->assertJsonPath('raison', 'code_expire');
-    }
-
-    public function test_un_code_epuise_apres_trop_d_essais(): void
-    {
-        $code = $this->demanderCodePour('awa@insam.edu');
-
-        for ($i = 0; $i < OtpService::TENTATIVES_MAX; $i++) {
-            $this->postJson('/api/otp/verifier', [
-                'email' => 'awa@insam.edu',
-                'code' => '000000',
-            ])->assertStatus(422);
-        }
-
-        // Meme le bon code ne passe plus : l'enregistrement est brule.
-        $this->postJson('/api/otp/verifier', ['email' => 'awa@insam.edu', 'code' => $code])
-            ->assertStatus(422);
-    }
-
-    public function test_deux_demandes_rapprochees_sont_refusees(): void
-    {
-        Mail::fake();
-
-        $this->postJson('/api/otp/demander', ['email' => 'awa@insam.edu'])->assertOk();
-
-        $this->postJson('/api/otp/demander', ['email' => 'awa@insam.edu'])
-            ->assertStatus(429)
-            ->assertJsonPath('raison', 'trop_de_demandes');
-    }
 
     public function test_l_etudiant_complete_son_profil(): void
     {
@@ -224,13 +121,14 @@ class AuthApiTest extends TestCase
 
     public function test_la_connexion_par_telephone_delivre_un_token(): void
     {
-        // La connexion par mot de passe est celle des chauffeurs et du
-        // back-office : un etudiant n'en a pas.
+        // Le chauffeur ouvre l'application avec son numero et le code a
+        // quatre chiffres que lui a donne la regulation.
         $chauffeur = User::where('role', RoleUtilisateur::Chauffeur)->first();
+        $chauffeur->forceFill(['pin' => '1234'])->save();
 
         $this->postJson('/api/connexion', [
             'telephone' => $chauffeur->telephone,
-            'password' => 'password',
+            'pin' => '1234',
             'appareil' => 'flutter-android',
         ])
             ->assertOk()
@@ -238,22 +136,21 @@ class AuthApiTest extends TestCase
             ->assertJsonPath('profil_complet', true);
     }
 
-    public function test_un_mauvais_mot_de_passe_est_refuse(): void
+    public function test_un_mauvais_pin_est_refuse(): void
     {
         $chauffeur = User::where('role', RoleUtilisateur::Chauffeur)->first();
+        $chauffeur->forceFill(['pin' => '1234'])->save();
 
         $this->postJson('/api/connexion', [
             'telephone' => $chauffeur->telephone,
-            'password' => 'incorrect',
-        ])->assertStatus(422)->assertJsonValidationErrors('telephone');
+            'pin' => '9999',
+        ])->assertStatus(422)->assertJsonValidationErrors('pin');
     }
 
-    public function test_un_compte_sans_mot_de_passe_ne_passe_pas_par_la_connexion(): void
+    public function test_un_compte_sans_pin_ne_passe_pas_par_la_connexion(): void
     {
-        // Un etudiant cree par code n'a aucun mot de passe : aucune chaine
-        // ne doit ouvrir sa session par cette route.
         $etudiant = User::create([
-            'email' => 'sans-motdepasse@insam.edu',
+            'email' => 'sans-pin@insam.edu',
             'telephone' => '+22670999111',
             'role' => RoleUtilisateur::Etudiant,
             'actif' => true,
@@ -261,18 +158,19 @@ class AuthApiTest extends TestCase
 
         $this->postJson('/api/connexion', [
             'telephone' => $etudiant->telephone,
-            'password' => 'password',
+            'pin' => '1234',
         ])->assertStatus(422)->assertJsonValidationErrors('telephone');
     }
 
     public function test_un_compte_desactive_ne_peut_pas_se_connecter(): void
     {
         $chauffeur = User::where('role', RoleUtilisateur::Chauffeur)->first();
+        $chauffeur->forceFill(['pin' => '1234'])->save();
         $chauffeur->update(['actif' => false]);
 
         $this->postJson('/api/connexion', [
             'telephone' => $chauffeur->telephone,
-            'password' => 'password',
+            'pin' => '1234',
         ])->assertStatus(422);
     }
 
@@ -288,27 +186,5 @@ class AuthApiTest extends TestCase
         Sanctum::actingAs($user);
 
         $this->postJson('/api/deconnexion')->assertOk();
-    }
-
-    /**
-     * Demande un code et renvoie sa valeur en clair.
-     *
-     * Le code n'etant stocke que sous forme d'empreinte, on l'intercepte
-     * dans l'email plutot que de le relire en base.
-     */
-    private function demanderCodePour(string $email): string
-    {
-        Mail::fake();
-
-        $this->postJson('/api/otp/demander', ['email' => $email])->assertOk();
-
-        $code = '';
-        Mail::assertSent(CodeConnexionMail::class, function ($mail) use (&$code) {
-            $code = $mail->code;
-
-            return true;
-        });
-
-        return $code;
     }
 }

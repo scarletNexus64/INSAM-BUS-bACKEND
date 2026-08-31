@@ -44,12 +44,17 @@ class ChauffeurResource extends Resource
                         ->tel()
                         ->required()
                         ->maxLength(20),
-                    Forms\Components\TextInput::make('user.password')
-                        ->label('Mot de passe')
+                    // Le chauffeur ouvre l'application avec ce code : il lui
+                    // est communique par la regulation, et lui seul le connait
+                    // ensuite — la base n'en garde qu'une empreinte.
+                    Forms\Components\TextInput::make('user.pin')
+                        ->label('Code à 4 chiffres')
                         ->password()
                         ->revealable()
+                        ->length(4)
+                        ->rule('regex:/^\d{4}$/')
                         ->required(fn (string $operation) => $operation === 'create')
-                        ->helperText('Laisser vide pour conserver le mot de passe actuel.')
+                        ->helperText('Laisser vide pour conserver le code actuel.')
                         ->dehydrated(fn (?string $state) => filled($state)),
                     Forms\Components\Toggle::make('user.actif')
                         ->label('Compte actif')

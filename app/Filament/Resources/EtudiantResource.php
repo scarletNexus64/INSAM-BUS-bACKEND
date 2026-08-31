@@ -45,6 +45,24 @@ class EtudiantResource extends Resource
                         ->tel()
                         ->required()
                         ->maxLength(20),
+                    // L'adresse identifie le compte dans l'application :
+                    // c'est elle que l'etudiant saisit avec son code.
+                    Forms\Components\TextInput::make('user.email')
+                        ->label('Adresse email')
+                        ->email()
+                        ->required()
+                        ->maxLength(255),
+                    // Aucun code ne circule plus par email : un etudiant qui
+                    // oublie le sien le fait reinitialiser ici.
+                    Forms\Components\TextInput::make('user.pin')
+                        ->label('Code à 4 chiffres')
+                        ->password()
+                        ->revealable()
+                        ->length(4)
+                        ->rule('regex:/^\d{4}$/')
+                        ->required(fn (string $operation) => $operation === 'create')
+                        ->helperText('Laisser vide pour conserver le code actuel.')
+                        ->dehydrated(fn (?string $state) => filled($state)),
                     Forms\Components\Toggle::make('user.actif')
                         ->label('Compte actif')
                         ->default(true),

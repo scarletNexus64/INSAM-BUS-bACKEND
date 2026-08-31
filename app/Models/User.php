@@ -19,10 +19,10 @@ class User extends Authenticatable implements FilamentUser, HasName
     use HasApiTokens, HasFactory, Notifiable, SoftDeletes;
 
     protected $fillable = [
-        'nom', 'prenom', 'telephone', 'email', 'password', 'role', 'actif', 'photo_path',
+        'nom', 'prenom', 'telephone', 'email', 'password', 'pin', 'role', 'actif', 'photo_path',
     ];
 
-    protected $hidden = ['password', 'remember_token'];
+    protected $hidden = ['password', 'pin', 'remember_token'];
 
     protected function casts(): array
     {
@@ -30,6 +30,8 @@ class User extends Authenticatable implements FilamentUser, HasName
             'telephone_verified_at' => 'datetime',
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'pin' => 'hashed',
+            'pin_bloque_jusqu_a' => 'datetime',
             'actif' => 'boolean',
             'role' => RoleUtilisateur::class,
         ];
@@ -54,6 +56,25 @@ class User extends Authenticatable implements FilamentUser, HasName
     public function appareils(): HasMany
     {
         return $this->hasMany(Appareil::class);
+    }
+
+    protected static function booted(): void
+    {
+        // Un PIN repose — par l'interesse ou par la regulation — remet le
+        // compteur d'essais a zero : sans cela, un compte reinitialise
+        // apres cinq erreurs resterait ferme avec son nouveau code.
+        static::saving(function (self $utilisateur) {
+            if ($utilisateur->isDirty('pin') && filled($utilisateur->pin)) {
+                $utilisateur->pin_essais = 0;
+                $utilisateur->pin_bloque_jusqu_a = null;
+            }
+        });
+    }
+
+    /** Un etudiant qui n'a pas encore choisi son PIN doit le faire. */
+    public function aUnPin(): bool
+    {
+        return filled($this->pin);
     }
 
     public function getNomCompletAttribute(): string

@@ -24,12 +24,20 @@ use Illuminate\Support\Facades\Route;
 
 // --- Acces public ---------------------------------------------------------
 
-// Connexion etudiante sans mot de passe : un code a 6 chiffres est envoye
-// par email, puis echange contre un token (3.1).
-Route::post('otp/demander', [AuthController::class, 'demanderCode'])
-    ->middleware('throttle:6,1');
-Route::post('otp/verifier', [AuthController::class, 'verifierCode'])
+// Connexion courante de l'etudiant : son adresse et son PIN a 4 chiffres.
+// Le debit est serre — quatre chiffres ne font que dix mille combinaisons —
+// et le compte se ferme en plus au bout de cinq essais manques.
+Route::post('connexion-pin', [AuthController::class, 'connexionPin'])
     ->middleware('throttle:10,1');
+
+// Inscription : adresse et PIN choisi. Aucun code ne circule par email.
+Route::post('inscription-pin', [AuthController::class, 'inscriptionPin'])
+    ->middleware('throttle:6,1');
+
+// Aiguillage de l'accueil : dit par ou passe le compte saisi (PIN pour un
+// etudiant, mot de passe pour un chauffeur) et s'il reste a creer.
+Route::post('aiguillage', [AuthController::class, 'aiguillage'])
+    ->middleware('throttle:20,1');
 
 // Connexion par mot de passe : chauffeurs et back-office.
 Route::post('connexion', [AuthController::class, 'connexion'])
@@ -75,6 +83,17 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('profil', [AuthController::class, 'profil']);
     Route::put('profil', [AuthController::class, 'completerProfil']);
     Route::post('deconnexion', [AuthController::class, 'deconnexion']);
+
+    // Choix du PIN, juste apres la verification du code : le token delivre
+    // par `otp/verifier` fait office de preuve de l'adresse.
+    Route::put('pin', [AuthController::class, 'definirPin'])
+        ->middleware('throttle:10,1');
+
+    // Suppression definitive du compte, exigee par l'App Store des lors que
+    // l'application en ouvre (5.1.1(v)). Geste irreversible, donc peu
+    // d'essais autorises.
+    Route::delete('compte', [AuthController::class, 'supprimerCompte'])
+        ->middleware('throttle:3,1');
 
     // Jeton FCM de l'appareil : pose a la connexion, retire a la
     // deconnexion, remis a jour a chaque rotation par Firebase.

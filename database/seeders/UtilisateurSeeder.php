@@ -57,7 +57,9 @@ class UtilisateurSeeder extends Seeder
                 [
                     'nom' => "Chauffeur {$rang}",
                     'prenom' => 'INSAM',
-                    'password' => 'password',
+                    // Ouvre l'application ; le mot de passe ne sert qu'au
+                    // back-office, ou les chauffeurs n'entrent pas.
+                    'pin' => '1234',
                     'role' => RoleUtilisateur::Chauffeur,
                     'actif' => true,
                 ],
@@ -81,7 +83,9 @@ class UtilisateurSeeder extends Seeder
                     [
                         'nom' => "Etudiant {$rang}-{$i}",
                         'prenom' => 'INSAM',
-                        'password' => 'password',
+                        // L'adresse identifie le compte dans l'application.
+                        'email' => sprintf('etudiant%d-%d@insam.bf', $rang, $i),
+                        'pin' => '1234',
                         'role' => RoleUtilisateur::Etudiant,
                         'actif' => true,
                     ],
@@ -123,6 +127,7 @@ class UtilisateurSeeder extends Seeder
                 'nom' => 'Boussa',
                 'prenom' => 'Steve',
                 'telephone' => '+237690123456',
+                'pin' => '1234',
                 'role' => RoleUtilisateur::Etudiant,
                 'actif' => true,
             ],
@@ -142,7 +147,7 @@ class UtilisateurSeeder extends Seeder
                 'nom' => 'Mbarga',
                 'prenom' => 'Paul',
                 'telephone' => '+237677889900',
-                'password' => 'password',
+                'pin' => '1234',
                 'role' => RoleUtilisateur::Chauffeur,
                 'actif' => true,
             ],
