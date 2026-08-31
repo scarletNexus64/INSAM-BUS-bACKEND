@@ -10,6 +10,7 @@ use App\Models\Abonnement;
 use App\Models\Bus;
 use App\Models\Panne;
 use App\Models\Tournee;
+use Filament\Support\Enums\IconPosition;
 use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
 
@@ -50,35 +51,49 @@ class StatistiquesFlotte extends BaseWidget
             ->sum('montant_paye_fcfa');
 
         return [
+            // L'icone en tete identifie l'indicateur d'un coup d'oeil ; la couleur
+            // porte l'etat d'exploitation (voir le rail lateral, insam-admin.css).
             Stat::make('Bus en circulation', "{$busEnService} / {$busTotal}")
+                ->icon('heroicon-o-truck')
                 ->description($busEnService > 0 ? 'Flotte active' : 'Aucun bus en service')
-                ->descriptionIcon('heroicon-m-truck')
+                ->descriptionIcon('heroicon-m-signal', IconPosition::Before)
                 ->color($busEnService > 0 ? 'success' : 'gray'),
 
             Stat::make('Tours du jour', (string) $toursTermines)
+                ->icon('heroicon-o-arrow-path-rounded-square')
                 ->description("{$toursEnCours} en cours")
-                ->descriptionIcon('heroicon-m-arrow-path')
+                ->descriptionIcon('heroicon-m-arrow-path', IconPosition::Before)
                 ->color('info'),
 
             Stat::make('Étudiants transportés', number_format($etudiantsTransportes, 0, ',', ' '))
-                ->description('Effectif embarqué aujourd’hui')
-                ->descriptionIcon('heroicon-m-user-group')
+                ->icon('heroicon-o-user-group')
+                ->description('Embarqués aujourd’hui')
+                ->descriptionIcon('heroicon-m-check-circle', IconPosition::Before)
                 ->color('success'),
 
             Stat::make('Pannes ouvertes', (string) $pannesOuvertes)
+                ->icon('heroicon-o-wrench-screwdriver')
                 ->description($pannesOuvertes > 0 ? 'Intervention requise' : 'Aucun incident')
-                ->descriptionIcon('heroicon-m-exclamation-triangle')
+                ->descriptionIcon(
+                    $pannesOuvertes > 0 ? 'heroicon-m-exclamation-triangle' : 'heroicon-m-check-circle',
+                    IconPosition::Before,
+                )
                 ->color($pannesOuvertes > 0 ? 'danger' : 'success'),
 
             Stat::make('Anomalies à arbitrer', (string) $anomalies)
-                ->description('Tours hors cohérence temporelle')
-                ->descriptionIcon('heroicon-m-shield-exclamation')
+                ->icon('heroicon-o-shield-exclamation')
+                ->description($anomalies > 0 ? 'Tours hors cohérence horaire' : 'Tous les tours cohérents')
+                ->descriptionIcon(
+                    $anomalies > 0 ? 'heroicon-m-shield-exclamation' : 'heroicon-m-check-circle',
+                    IconPosition::Before,
+                )
                 ->color($anomalies > 0 ? 'warning' : 'success'),
 
             Stat::make('Recettes du jour', number_format($recettes, 0, ',', ' ').' FCFA')
+                ->icon('heroicon-o-banknotes')
                 ->description('Abonnements encaissés')
-                ->descriptionIcon('heroicon-m-banknotes')
-                ->color('success'),
+                ->descriptionIcon('heroicon-m-banknotes', IconPosition::Before)
+                ->color($recettes > 0 ? 'success' : 'gray'),
         ];
     }
 }

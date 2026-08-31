@@ -55,7 +55,7 @@ class RegulationFlotte extends BaseWidget
 
                 // Capacite offerte = bus engages x capacite moyenne x tours prevus.
                 Tables\Columns\TextColumn::make('capacite_offerte')
-                    ->label('Places offertes / jour')
+                    ->label('Places / jour')
                     ->alignCenter()
                     ->state(function (Ligne $r) {
                         $capacite = (int) $r->affectations()
@@ -125,7 +125,7 @@ class RegulationFlotte extends BaseWidget
                         ->sum('termines')),
 
                 Tables\Columns\TextColumn::make('effectif_transporte')
-                    ->label('Transportés aujourd’hui')
+                    ->label('Transportés')
                     ->alignCenter()
                     ->state(fn (Ligne $record) => (int) $record->affectations()
                         ->whereDate('date_service', today())

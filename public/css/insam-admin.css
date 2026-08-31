@@ -1,27 +1,71 @@
 /*
- * INSAM BUS — ajustements du back-office Filament.
+ * INSAM BUS — habillage du back-office Filament.
  *
- * Deux objectifs :
- *   1. démarquer visuellement la barre latérale et séparer ses sections ;
- *   2. rendre le tableau de bord exploitable sur tablette et téléphone.
+ * Parti pris : un poste de régulation, pas un tableau de bord générique.
+ * Les indicateurs se lisent comme un tableau de départs — chaque carte porte
+ * un rail latéral dont la couleur dit l'état d'exploitation, et les chiffres
+ * sont alignés en chasse fixe pour être comparables d'une ligne à l'autre.
+ *
+ * Trois objectifs :
+ *   1. donner une identité et une hiérarchie visuelle au tableau de bord ;
+ *   2. démarquer la barre latérale et séparer ses sections ;
+ *   3. rester exploitable sur tablette et téléphone.
  *
  * Feuille servie telle quelle (pas de build) et injectée via un render hook.
+ * Filament pose les classes fi-color-* sur la description des indicateurs :
+ * c'est le seul point d'accroche pour teinter la carte entière sans surcharger
+ * la vue du paquet.
  */
 
 :root {
+    /* Bleu nuit de l'identité INSAM : sert d'ancre à toute la palette. */
+    --insam-nuit: #0f2544;
+    --insam-nuit-doux: #1e3a5f;
+
+    /* Fonds — le contenu se détache sur un gris légèrement bleuté. */
+    --insam-fond: #eef2f7;
+    --insam-carte: #ffffff;
+
+    /* Barre latérale */
     --insam-aside-fond: #f1f5f9;
     --insam-aside-bord: #cbd5e1;
     --insam-groupe-texte: #475569;
     --insam-groupe-trait: #e2e8f0;
     --insam-actif-fond: #e0edff;
     --insam-actif-texte: #1d4ed8;
+
+    /* États d'exploitation — un seul jeu, réutilisé rails/badges/puces. */
+    --insam-succes: #059669;
+    --insam-info: #2563eb;
+    --insam-alerte: #d97706;
+    --insam-danger: #dc2626;
+    --insam-neutre: #64748b;
+
+    --insam-texte: #0f172a;
+    --insam-texte-doux: #64748b;
+
+    /* Ombres : portées courtes et franches, pas de halo diffus. */
+    --insam-ombre: 0 1px 2px rgba(15, 37, 68, 0.06),
+        0 8px 24px -12px rgba(15, 37, 68, 0.18);
+    --insam-ombre-haute: 0 1px 2px rgba(15, 37, 68, 0.08),
+        0 16px 40px -16px rgba(15, 37, 68, 0.28);
+
+    --insam-rail: 4px;
 }
 
 /* ------------------------------------------------------------------ *
- * 1. Barre latérale — la rendre lisible et structurée
+ * 1. Fond de page — le contenu doit flotter au-dessus, pas s'y fondre
  * ------------------------------------------------------------------ */
 
-/* Un fond légèrement teinté détache l'aside du contenu, resté blanc. */
+.fi-body,
+.fi-main-ctn {
+    background-color: var(--insam-fond);
+}
+
+/* ------------------------------------------------------------------ *
+ * 2. Barre latérale — lisible et structurée
+ * ------------------------------------------------------------------ */
+
 .fi-sidebar,
 .fi-sidebar-nav {
     background-color: var(--insam-aside-fond);
@@ -55,6 +99,10 @@
 }
 
 /* Les items reprennent le blanc : ils ressortent sur le fond du groupe. */
+.fi-sidebar-item-button {
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
 .fi-sidebar-item-button:hover {
     background-color: #ffffff;
 }
@@ -78,7 +126,219 @@
 }
 
 /* ------------------------------------------------------------------ *
- * 2. Tablette — la grille des indicateurs passe à deux colonnes
+ * 3. En-tête de page — un titre de poste de régulation
+ * ------------------------------------------------------------------ */
+
+/* Le filet coloré sous le titre rappelle le rail des indicateurs. */
+.fi-header-heading {
+    color: var(--insam-nuit);
+    letter-spacing: -0.02em;
+}
+
+.fi-page .fi-header {
+    position: relative;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid #dbe3ee;
+}
+
+.fi-page .fi-header::after {
+    content: '';
+    position: absolute;
+    bottom: -1px;
+    left: 0;
+    width: 3.5rem;
+    height: 2px;
+    background-color: var(--insam-info);
+}
+
+/* ------------------------------------------------------------------ *
+ * 4. Indicateurs — le tableau de départs
+ *
+ * Chaque carte porte un rail latéral coloré par l'état. La couleur vient de
+ * la classe fi-color-* que Filament pose sur la description ; on la remonte
+ * à la carte avec :has(), avec un repli neutre pour les navigateurs anciens.
+ * ------------------------------------------------------------------ */
+
+.fi-wi-stats-overview-stat {
+    position: relative;
+    overflow: hidden;
+    padding-left: 1.5rem;
+    border-radius: 0.75rem;
+    background-color: var(--insam-carte);
+    box-shadow: var(--insam-ombre);
+    /* L'anneau par défaut de Filament ferait doublon avec l'ombre. */
+    --tw-ring-color: transparent;
+    transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+/* Le rail : lecture périphérique de l'état, sans avoir à lire le chiffre. */
+.fi-wi-stats-overview-stat::before {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: var(--insam-rail);
+    background-color: var(--insam-etat, var(--insam-neutre));
+}
+
+/* Un voile de la couleur d'état part du rail et s'efface vers la droite :
+   la carte est teintée sans jamais nuire au contraste du texte. */
+.fi-wi-stats-overview-stat::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+        100deg,
+        color-mix(in srgb, var(--insam-etat, transparent) 7%, transparent) 0%,
+        transparent 60%
+    );
+}
+
+.fi-wi-stats-overview-stat:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--insam-ombre-haute);
+}
+
+/* Remontée de l'état depuis la description colorée par Filament. */
+.fi-wi-stats-overview-stat:has(.fi-color-success) {
+    --insam-etat: var(--insam-succes);
+}
+
+.fi-wi-stats-overview-stat:has(.fi-color-info) {
+    --insam-etat: var(--insam-info);
+}
+
+.fi-wi-stats-overview-stat:has(.fi-color-warning) {
+    --insam-etat: var(--insam-alerte);
+}
+
+.fi-wi-stats-overview-stat:has(.fi-color-danger) {
+    --insam-etat: var(--insam-danger);
+}
+
+/* Le libellé se lit comme une étiquette de tableau, pas comme une phrase. */
+.fi-wi-stats-overview-stat-label {
+    color: var(--insam-texte-doux);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+}
+
+/* L'icône de tête reprend la couleur d'état : le lien carte/état est explicite. */
+.fi-wi-stats-overview-stat-icon {
+    color: var(--insam-etat, var(--insam-neutre));
+    opacity: 0.9;
+}
+
+/* Le chiffre est la donnée : chasse fixe pour que les valeurs s'alignent
+   d'une carte à l'autre, comme sur un afficheur de quai. */
+.fi-wi-stats-overview-stat-value {
+    color: var(--insam-nuit);
+    font-size: 2.125rem;
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums;
+}
+
+.fi-wi-stats-overview-stat-description {
+    font-size: 0.8125rem;
+    font-weight: 500;
+}
+
+/* Un montant long ("1 250 000 FCFA") ne doit ni deborder ni forcer un retour
+   a la ligne qui desalignerait la carte par rapport a ses voisines. */
+.fi-wi-stats-overview-stat-value {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Les cartes respirent un peu plus que la grille par défaut. */
+.fi-wi-stats-overview-stats-ctn {
+    gap: 1.25rem;
+}
+
+/* ------------------------------------------------------------------ *
+ * 5. Sections et tables — cadres nets, en-têtes tenus
+ * ------------------------------------------------------------------ */
+
+.fi-section,
+.fi-wi-table .fi-section {
+    border-radius: 0.75rem;
+    box-shadow: var(--insam-ombre);
+    --tw-ring-color: transparent;
+    border: 1px solid #e2e8f0;
+}
+
+.fi-section-header-heading {
+    color: var(--insam-nuit);
+    letter-spacing: -0.01em;
+}
+
+/* Une table plus large que sa section défile plutôt que de se faire couper.
+   Le cas se produit dès le bureau (7 colonnes), pas seulement sur téléphone.
+   L'inertie native rend le geste naturel sur iOS. */
+.fi-ta-ctn {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+/* L'en-tête de table se distingue du corps : le regard trouve les colonnes. */
+.fi-ta-header-cell {
+    background-color: #f8fafc;
+    white-space: nowrap;
+    color: var(--insam-groupe-texte);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+/* Les nombres d'une colonne doivent s'aligner pour être comparés. */
+.fi-ta-text-item-label {
+    font-variant-numeric: tabular-nums;
+}
+
+.fi-ta-row {
+    transition: background-color 120ms ease;
+}
+
+.fi-ta-row:hover {
+    background-color: #f8fafc;
+}
+
+/* Les badges gagnent en tenue : chasse fixe et graisse assumée. */
+.fi-badge {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+}
+
+/* ------------------------------------------------------------------ *
+ * 6. Carte de supervision — l'élément le plus parlant du tableau de bord
+ * ------------------------------------------------------------------ */
+
+.insam-carte {
+    border-radius: 0.625rem;
+}
+
+/* Les contrôles Leaflet adoptent le vocabulaire du reste de l'interface. */
+.leaflet-control-zoom a {
+    border-radius: 0.375rem !important;
+    color: var(--insam-nuit) !important;
+    font-weight: 600;
+}
+
+.leaflet-control-attribution {
+    font-size: 0.6875rem;
+    background: rgba(255, 255, 255, 0.85) !important;
+}
+
+/* ------------------------------------------------------------------ *
+ * 7. Tablette — la grille des indicateurs passe à deux colonnes
  * ------------------------------------------------------------------ */
 
 @media (max-width: 1024px) {
@@ -93,7 +353,7 @@
 }
 
 /* ------------------------------------------------------------------ *
- * 3. Téléphone — priorité à la lisibilité verticale
+ * 8. Téléphone — priorité à la lisibilité verticale
  * ------------------------------------------------------------------ */
 
 @media (max-width: 640px) {
@@ -104,12 +364,12 @@
     }
 
     .fi-wi-stats-overview-stat {
-        padding: 0.875rem 1rem;
+        padding: 0.875rem 1rem 0.875rem 1.25rem;
     }
 
     .fi-wi-stats-overview-stat-value {
-        font-size: 1.375rem;
-        line-height: 1.75rem;
+        font-size: 1.75rem;
+        line-height: 1.15;
     }
 
     .fi-wi-stats-overview-stat-description {
@@ -137,13 +397,8 @@
         line-height: 1.75rem;
     }
 
-    /* Les tables larges défilent horizontalement plutôt que de déborder,
-       avec une inertie native sur iOS. */
-    .fi-ta-ctn {
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-    }
-
+    /* Le défilement horizontal est déjà posé plus haut ; sur téléphone on impose
+       en plus une largeur minimale pour que les colonnes restent lisibles. */
     .fi-ta-table {
         min-width: 40rem;
     }
@@ -177,7 +432,7 @@
 }
 
 /* ------------------------------------------------------------------ *
- * 4. Tactile — cibles d'au moins 40 px, quelle que soit la taille d'écran
+ * 9. Tactile — cibles d'au moins 40 px, quelle que soit la taille d'écran
  * ------------------------------------------------------------------ */
 
 @media (hover: none) and (pointer: coarse) {
@@ -191,5 +446,27 @@
     .fi-ta-cell {
         padding-top: 0.75rem;
         padding-bottom: 0.75rem;
+    }
+
+    /* Le survol n'a pas de sens au doigt : il laisserait la carte soulevée. */
+    .fi-wi-stats-overview-stat:hover {
+        transform: none;
+        box-shadow: var(--insam-ombre);
+    }
+}
+
+/* ------------------------------------------------------------------ *
+ * 10. Mouvement réduit — respect de la préférence système
+ * ------------------------------------------------------------------ */
+
+@media (prefers-reduced-motion: reduce) {
+    .fi-wi-stats-overview-stat,
+    .fi-sidebar-item-button,
+    .fi-ta-row {
+        transition: none;
+    }
+
+    .fi-wi-stats-overview-stat:hover {
+        transform: none;
     }
 }

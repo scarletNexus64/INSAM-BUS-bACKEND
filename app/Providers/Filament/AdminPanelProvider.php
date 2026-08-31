@@ -28,7 +28,7 @@ class AdminPanelProvider extends PanelProvider
      * Incrémenter à chaque modification des assets de public/css et public/js :
      * la valeur sert de cache-buster côté navigateur.
      */
-    private const VERSION_ASSETS = '1';
+    private const VERSION_ASSETS = '6';
 
     public function panel(Panel $panel): Panel
     {
